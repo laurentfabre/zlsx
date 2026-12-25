@@ -25,7 +25,7 @@ pub fn build(b: *std.Build) void {
     const build_hash: []const u8 = b.option([]const u8, "build-hash", "Build identity embedded in zlsx_engine_fingerprint() (default: git short hash, else \"unknown\")") orelse blk: {
         var code: u8 = undefined;
         const out = b.runAllowFail(
-            &.{ "git", "-C", b.build_root.path orelse ".", "rev-parse", "--short=12", "HEAD" },
+            &.{ "git", "-C", b.root.toString(b.allocator) catch @panic("OOM"), "rev-parse", "--short=12", "HEAD" },
             &code,
             .ignore,
         ) catch break :blk "unknown";
@@ -382,7 +382,7 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(cli_exe);
 
     const run_cli = b.addRunArtifact(cli_exe);
-    if (b.args) |args| run_cli.addArgs(args);
+    run_cli.addPassthruArgs();
     const run_step = b.step("run", "Build and run the zlsx CLI (args after --)");
     run_step.dependOn(&run_cli.step);
 
@@ -508,7 +508,7 @@ pub fn build(b: *std.Build) void {
     // 0.16: filesystem calls take the build graph's `Io`.
     const gate_io = b.graph.io;
     for ([_][]const u8{ "src", "pkg" }) |root| {
-        var dir = b.build_root.handle.openDir(gate_io, root, .{ .iterate = true }) catch
+        var dir = b.root.openDir(gate_io, root, .{ .iterate = true }) catch
             @panic("import gate: cannot open source dir");
         defer dir.close(gate_io);
         var walker = dir.walk(b.allocator) catch @panic("import gate: walk failed");
@@ -1492,7 +1492,7 @@ pub fn build(b: *std.Build) void {
         .root_module = emb4_fixture_mod,
     });
     const emb4_fixture_run = b.addRunArtifact(emb4_fixture_exe);
-    if (b.args) |args| emb4_fixture_run.addArgs(args);
+    emb4_fixture_run.addPassthruArgs();
     const emb4_fixture_step = b.step(
         "emb4-fixture",
         "Write a small embeddings-bearing .xlsx for the emb-4 compat matrix (arg: out path)",
@@ -1511,7 +1511,7 @@ pub fn build(b: *std.Build) void {
         .root_module = emb4_verify_mod,
     });
     const emb4_verify_run = b.addRunArtifact(emb4_verify_exe);
-    if (b.args) |args| emb4_verify_run.addArgs(args);
+    emb4_verify_run.addPassthruArgs();
     const emb4_verify_step = b.step(
         "emb4-verify",
         "Verify embedding parts survived a round-trip through an external tool (arg: file path)",
@@ -1533,7 +1533,7 @@ pub fn build(b: *std.Build) void {
         .root_module = emb4_passive_mod,
     });
     const emb4_passive_run = b.addRunArtifact(emb4_passive_exe);
-    if (b.args) |args| emb4_passive_run.addArgs(args);
+    emb4_passive_run.addPassthruArgs();
     const emb4_passive_step = b.step(
         "emb4-passive-save",
         "Control leg: open then save unedited via zlsx, preserving embeddings (args: in out)",
@@ -1583,7 +1583,7 @@ pub fn build(b: *std.Build) void {
         .root_module = emb4b_fixture_mod,
     });
     const emb4b_fixture_run = b.addRunArtifact(emb4b_fixture_exe);
-    if (b.args) |args| emb4b_fixture_run.addArgs(args);
+    emb4b_fixture_run.addPassthruArgs();
     const emb4b_fixture_step = b.step(
         "emb4b-fixture",
         "Write the emb-4B carrier fixture: one marker in six carriers (arg: out path)",
@@ -1603,7 +1603,7 @@ pub fn build(b: *std.Build) void {
         .root_module = emb4b_verify_mod,
     });
     const emb4b_verify_run = b.addRunArtifact(emb4b_verify_exe);
-    if (b.args) |args| emb4b_verify_run.addArgs(args);
+    emb4b_verify_run.addPassthruArgs();
     const emb4b_verify_step = b.step(
         "emb4b-verify",
         "Report which emb-4B carriers survived a round-trip (arg: file path)",
@@ -2222,7 +2222,7 @@ pub fn build(b: *std.Build) void {
     });
     const bench_append_rows_install = b.addInstallArtifact(bench_append_rows_exe, .{});
     const bench_append_rows_run = b.addRunArtifact(bench_append_rows_exe);
-    if (b.args) |args| bench_append_rows_run.addArgs(args);
+    bench_append_rows_run.addPassthruArgs();
     const bench_append_rows_step = b.step(
         "bench-append-rows",
         "B2 iter-er-3 baseline: time Editor.appendRows on a 100k×5 fixture (off the default test path)",

@@ -240,7 +240,7 @@ fn fakeWorkbook(a: std.mem.Allocator, b1: ?[]const u8, b2: ?[]const u8, b3: ?[]c
         .sheets = try a.dupe([]const u8, &.{"Sentinels"}),
         .cells = try cells.toOwnedSlice(a),
         .calc = .{},
-        .digest = "0".* ** 64,
+        .digest = @splat('0'),
     };
 }
 
@@ -352,7 +352,7 @@ test "a missing sentinel cell rejects the run" {
         .sheets = try a.dupe([]const u8, &.{"Sentinels"}),
         .cells = &.{},
         .calc = .{},
-        .digest = "0".* ** 64,
+        .digest = @splat('0'),
     };
     defer wb.deinit();
 
@@ -390,7 +390,7 @@ test "a sentinel that lost its cached value or its formula rejects the run" {
         .sheets = try a.dupe([]const u8, &.{"Sentinels"}),
         .cells = try cells.toOwnedSlice(a),
         .calc = .{},
-        .digest = "0".* ** 64,
+        .digest = @splat('0'),
     };
     defer literal.deinit();
     const v2 = try check(testing.allocator, test_sentinels[0..1], literal);

@@ -17,11 +17,11 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Install Zig 0.16.0
+      - name: Install Zig 0.17.1
         shell: bash
         run: |
           set -euo pipefail
-          ZIG_VER=0.16.0
+          ZIG_VER=0.17.1
           case "${{ runner.os }}-${{ runner.arch }}" in
             Linux-X64)   T=x86_64-linux  ;;
             Linux-ARM64) T=aarch64-linux ;;
@@ -40,6 +40,9 @@ jobs:
 
       - name: Build (ReleaseFast)
         run: zig build -Doptimize=ReleaseFast
+
+      - name: Verify the CLI version and output errors
+        run: sh scripts/check_cli_version.sh
 
       - name: Unit + fuzz-smoke tests
         run: zig build test
@@ -85,12 +88,12 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Install Zig 0.16.0
+      - name: Install Zig 0.17.1
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL "https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz" | tar -xJ
-          echo "$PWD/zig-x86_64-linux-0.16.0" >> "$GITHUB_PATH"
+          curl -fsSL "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz" | tar -xJ
+          echo "$PWD/zig-x86_64-linux-0.17.1" >> "$GITHUB_PATH"
 
       - uses: actions/setup-python@v6
         with:
@@ -133,12 +136,12 @@ jobs:
           - aarch64-macos
     steps:
       - uses: actions/checkout@v6
-      - name: Install Zig 0.16.0
+      - name: Install Zig 0.17.1
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL "https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz" | tar -xJ
-          echo "$PWD/zig-x86_64-linux-0.16.0" >> "$GITHUB_PATH"
+          curl -fsSL "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz" | tar -xJ
+          echo "$PWD/zig-x86_64-linux-0.17.1" >> "$GITHUB_PATH"
       - name: Cross-compile
         run: zig build -Doptimize=ReleaseFast -Dtarget=${{ matrix.target }}
 
@@ -153,10 +156,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Install Zig 0.16.0
+      - name: Install Zig 0.17.1
         uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.1
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v6
@@ -204,9 +207,9 @@ jobs:
           # Numbers-durable carrier; the hidden sheet shows in the listing.
           printf '{"row":2,"vector":[0.5,0.25]}\n' > vecs.ndjson
           ./zig-out/bin/zlsx.exe embed tests/corpus/openpyxl_guess_types.xlsx --vectors vecs.ndjson --model M --column A --coverage A2:A2 --recovery in-cells --out embed_smoke.xlsx
-          ./zig-out/bin/zlsx.exe list-sheets embed_smoke.xlsx | grep -q '"zlsxRecovery".*"hidden"'
+          ./zig-out/bin/zlsx.exe list-sheets embed_smoke.xlsx | grep '"zlsxRecovery".*"hidden"' >/dev/null
           # The read leg (S3c slice 6): the dump reports the set present, with its vector.
-          ./zig-out/bin/zlsx.exe embed embed_smoke.xlsx --dump | grep -q '"kind":"vector","coverage":"default","row":2,"hash":[0-9]*,"vector":\[0.5,0.25\]'
+          ./zig-out/bin/zlsx.exe embed embed_smoke.xlsx --dump | grep '"kind":"vector","coverage":"default","row":2,"hash":[0-9]*,"vector":\[0.5,0.25\]' >/dev/null
 
       - name: Stage zlsx.dll into Python binding for wheel smoke
         shell: bash
@@ -220,7 +223,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip
-          python -m pip install -e .[test]
+          python -m pip install -e '.[test]'
           python -c "import zlsx; b = zlsx.open('../../tests/corpus/frictionless_2sheets.xlsx'); print('sheets:', b.sheets); b.close()"
 
       - name: Pytest binding suite (best-effort)

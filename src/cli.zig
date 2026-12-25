@@ -911,6 +911,7 @@ fn parseArgs(raw_argv: []const []const u8) ArgError!Args {
 fn writeUsage(w: *std.Io.Writer) !void {
     try w.writeAll(
         \\usage: zlsx [<subcommand>] <file.xlsx> [options]
+        \\       zlsx --version
         \\
         \\formula sub-commands (M6, own grammars — see each --help):
         \\  eval              evaluate one formula against a workbook (NDJSON)
@@ -1976,7 +1977,7 @@ const signals = struct {
     /// Linux uses a generated `SIG` enum, other targets an int — so
     /// derive it from `Sigaction.handler_fn` instead of hard-coding
     /// `i32`, which only compiled on some targets.
-    const SigArg = @typeInfo(@typeInfo(std.posix.Sigaction.handler_fn).pointer.child).@"fn".params[0].type.?;
+    const SigArg = @typeInfo(@typeInfo(std.posix.Sigaction.handler_fn).pointer.child).@"fn".param_types[0].?;
 
     fn onSigpipe(_: SigArg) callconv(.c) void {
         sigpipe_fired.store(true, .release);
@@ -2107,14 +2108,14 @@ fn runMain(init: std.process.Init) !u8 {
     // page_allocator (also pure-Zig, slightly higher per-alloc cost but
     // fine for short-lived CLIs).
     var gpa: std.heap.DebugAllocator(.{}) = .init;
-    defer if (builtin.mode == .Debug) {
+    defer if (builtin.mode == .debug) {
         _ = gpa.deinit();
     };
     const release_alloc: std.mem.Allocator = if (builtin.single_threaded)
         std.heap.page_allocator
     else
         std.heap.smp_allocator;
-    const alloc = if (builtin.mode == .Debug) gpa.allocator() else release_alloc;
+    const alloc = if (builtin.mode == .debug) gpa.allocator() else release_alloc;
 
     // 0.16 hands main its Io and argv through `std.process.Init`
     // rather than exposing them ambiently — `std.process.argsAlloc` is
@@ -2143,6 +2144,12 @@ fn runMain(init: std.process.Init) !u8 {
     var stderr_file = std.Io.File.stderr().writer(proc_io, &stderr_buf);
     const err = &stderr_file.interface;
     defer err.flush() catch {};
+
+    if (raw_args.len == 2 and std.mem.eql(u8, raw_args[1], "--version")) {
+        try out.print("zlsx {s}\n", .{@import("build_options").version});
+        try out.flush();
+        return 0;
+    }
 
     // dbx-1: the Databricks family has its own argument grammar (no
     // local workbook positional, env-based auth), so it delegates the

@@ -1273,7 +1273,7 @@ pub fn writeVecHeader(out: []u8, header: ParsedVecHeader) []u8 {
     std.mem.writeInt(u32, out[4..8], WIRE_VERSION, .little);
     std.mem.writeInt(u32, out[8..12], header.dim, .little);
     std.mem.writeInt(u32, out[12..16], header.count, .little);
-    out[16] = @intFromEnum(header.dtype);
+    out[16] = @backingInt(header.dtype);
     @memset(out[17..VEC_HEADER_BYTES], 0);
     return out[0..VEC_HEADER_BYTES];
 }
@@ -1684,7 +1684,7 @@ test "parseVecHeader: well-formed header round-trips" {
     std.mem.writeInt(u32, buf[4..8], WIRE_VERSION, .little);
     std.mem.writeInt(u32, buf[8..12], 4, .little); // dim 4
     std.mem.writeInt(u32, buf[12..16], 1, .little); // count 1
-    buf[16] = @intFromEnum(Dtype.f32);
+    buf[16] = @backingInt(Dtype.f32);
     // body: 1 record × 4 dim × 4 bytes = 16 bytes (zeroed)
 
     const got = try parseVecHeader(&buf);
@@ -1725,7 +1725,7 @@ test "parseVecHeader: non-zero reserved bytes rejected" {
 }
 
 test "parseVecHeader: short header rejected" {
-    const buf: [10]u8 = .{0} ** 10;
+    const buf: [10]u8 = @splat(0);
     try testing.expectError(Error.HeaderTooShort, parseVecHeader(&buf));
 }
 
@@ -1736,7 +1736,7 @@ test "parseVecHeader: missing body rejected" {
     std.mem.writeInt(u32, buf[4..8], WIRE_VERSION, .little);
     std.mem.writeInt(u32, buf[8..12], 4, .little);
     std.mem.writeInt(u32, buf[12..16], 1, .little); // count 1 needs 16 body bytes
-    buf[16] = @intFromEnum(Dtype.f32);
+    buf[16] = @backingInt(Dtype.f32);
     try testing.expectError(Error.BodyTooShort, parseVecHeader(&buf));
 }
 
@@ -1758,7 +1758,7 @@ test "parseVecPart/parseHashPart: exact-size views and record access" {
     std.mem.writeInt(u32, vec_buf[4..8], WIRE_VERSION, .little);
     std.mem.writeInt(u32, vec_buf[8..12], 2, .little);
     std.mem.writeInt(u32, vec_buf[12..16], 2, .little);
-    vec_buf[16] = @intFromEnum(Dtype.f32);
+    vec_buf[16] = @backingInt(Dtype.f32);
     vec_buf[VEC_HEADER_BYTES + 8] = 0xAB;
 
     const vec = try parseVecPart(&vec_buf);
@@ -1789,7 +1789,7 @@ test "parseVecHeader/parseHashHeader: trailing bytes rejected" {
     std.mem.writeInt(u32, vec_buf[4..8], WIRE_VERSION, .little);
     std.mem.writeInt(u32, vec_buf[8..12], 1, .little);
     std.mem.writeInt(u32, vec_buf[12..16], 0, .little);
-    vec_buf[16] = @intFromEnum(Dtype.f32);
+    vec_buf[16] = @backingInt(Dtype.f32);
     try testing.expectError(Error.BodySizeMismatch, parseVecHeader(&vec_buf));
 
     var hash_buf: [HASH_HEADER_BYTES + 1]u8 = undefined;
@@ -2114,7 +2114,7 @@ test "encodeVecPart: header + body round-trip through parseVecPart" {
 
 test "encodeVecPart: body size mismatch rejected" {
     const a = testing.allocator;
-    var bad_body: [4]u8 = .{0} ** 4; // 1×f32 — but header says count=2, dim=1 → expects 8
+    var bad_body: [4]u8 = @splat(0); // 1×f32 — but header says count=2, dim=1 → expects 8
     try testing.expectError(
         Error.BodySizeMismatch,
         encodeVecPart(a, .{ .version = WIRE_VERSION, .dim = 1, .count = 2, .dtype = .f32 }, &bad_body),
@@ -2321,14 +2321,14 @@ test "encodeVectorRecord / encodeVectorBody: f32 and int8-sym bodies read back t
 test "encodeVectorRecord / encodeVectorBody: the call's shape is checked before any byte moves" {
     const a = testing.allocator;
     const v = [_]f32{ 1, 2, 3 };
-    var dst: [12]u8 = [_]u8{0xAA} ** 12;
+    var dst: [12]u8 = @as([12]u8, @splat(0xAA));
     try testing.expectError(Error.DimensionOutOfRange, encodeVectorRecord(.f32, 0, &v, &dst));
     try testing.expectError(Error.DimensionMismatch, encodeVectorRecord(.f32, 2, &v, dst[0..8]));
     try testing.expectError(Error.BodySizeMismatch, encodeVectorRecord(.f32, 3, &v, dst[0..8]));
     try testing.expectError(Error.UnsupportedDtype, encodeVectorRecord(.binary16, 3, &v, dst[0..6]));
     try testing.expectError(Error.UnsupportedDtype, encodeVectorRecord(.bfloat16, 3, &v, dst[0..6]));
     try testing.expectError(Error.UnsupportedDtype, encodeVectorRecord(.int8_asym_per_vec, 3, &v, dst[0..8]));
-    try testing.expectEqualSlices(u8, &([_]u8{0xAA} ** 12), &dst);
+    try testing.expectEqualSlices(u8, &(@as([12]u8, @splat(0xAA))), &dst);
     try testing.expectError(Error.DimensionOutOfRange, encodeVectorBody(a, .f32, 0, &v));
     try testing.expectError(Error.DimensionMismatch, encodeVectorBody(a, .f32, 2, &v));
     try testing.expectError(Error.UnsupportedDtype, encodeVectorBody(a, .binary16, 3, &v));

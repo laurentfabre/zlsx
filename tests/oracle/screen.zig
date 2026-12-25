@@ -37,7 +37,7 @@ pub const Reason = enum {
     unknown_provenance,
 };
 
-pub const reason_count = std.meta.fields(Reason).len;
+pub const reason_count = std.meta.fieldNames(Reason).len;
 
 pub const Verdict = struct {
     admitted: bool,
@@ -59,7 +59,7 @@ pub const Options = struct {
 };
 
 pub fn screen(wb: extractor.Workbook, opts: Options) Verdict {
-    var reasons: std.EnumSet(Reason) = .initEmpty();
+    var reasons: std.EnumSet(Reason) = .empty;
 
     if (std.mem.eql(u8, wb.calc.calc_mode, "manual")) reasons.insert(.manual_calc_mode);
     if (wb.calc.full_calc_on_load) reasons.insert(.full_calc_on_load);
@@ -119,9 +119,9 @@ pub const Tally = struct {
             self.admitted += 1;
             return;
         }
-        inline for (std.meta.fields(Reason)) |f| {
-            const r: Reason = @enumFromInt(f.value);
-            if (v.has(r)) self.per_reason[f.value] += 1;
+        inline for (@typeInfo(Reason).@"enum".field_values) |f_value| {
+            const r: Reason = @fromBackingInt(@intCast(f_value));
+            if (v.has(r)) self.per_reason[f_value] += 1;
         }
     }
 
@@ -130,7 +130,7 @@ pub const Tally = struct {
     }
 
     pub fn count(self: Tally, r: Reason) usize {
-        return self.per_reason[@intFromEnum(r)];
+        return self.per_reason[@backingInt(r)];
     }
 
     /// Render the tally. Caller frees. This text goes next to any claim
@@ -142,9 +142,9 @@ pub const Tally = struct {
         try w.print("corpus screen: {d}/{d} admitted, {d} screened out\n", .{
             self.admitted, self.total, self.rejected(),
         });
-        inline for (std.meta.fields(Reason)) |f| {
-            const n = self.per_reason[f.value];
-            if (n > 0) try w.print("  {s}: {d}\n", .{ f.name, n });
+        inline for (comptime std.meta.fieldNames(Reason), @typeInfo(Reason).@"enum".field_values) |f, f_value| {
+            const n = self.per_reason[f_value];
+            if (n > 0) try w.print("  {s}: {d}\n", .{ f, n });
         }
         return out.toOwnedSlice();
     }
@@ -175,7 +175,7 @@ fn wbWith(calc: extractor.CalcState, formula: ?[]const u8, always_calc: bool) ex
         .sheets = &.{},
         .cells = cells,
         .calc = calc,
-        .digest = "0".* ** 64,
+        .digest = @splat('0'),
     };
 }
 
@@ -234,8 +234,8 @@ test "every applicable reason is recorded, not just the first" {
     try testing.expect(!v.admitted);
     // All six at once.
     try testing.expectEqual(@as(usize, reason_count), v.reasons.count());
-    inline for (std.meta.fields(Reason)) |f| {
-        try testing.expect(v.has(@enumFromInt(f.value)));
+    inline for (@typeInfo(Reason).@"enum".field_values) |f_value| {
+        try testing.expect(v.has(@fromBackingInt(@intCast(f_value))));
     }
 }
 

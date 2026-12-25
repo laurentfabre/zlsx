@@ -2117,7 +2117,7 @@ const SheetWalk = struct {
 
     cell_depth: ?u32 = null,
     cell_row: u32 = 0,
-    cell_col: coords.Col = @enumFromInt(0),
+    cell_col: coords.Col = @fromBackingInt(@intCast(0)),
     cell_type: ?[]const u8 = null,
     cell_cm: u32 = 0,
     cell_vm: u32 = 0,
@@ -2902,8 +2902,8 @@ fn scanRefusal(xml: []const u8, strings: []const []const u8) !Refusal {
 test "carrier: every site is classified, and the two named classes hold" {
     // The split is the row's hardest correctness claim, so it is
     // asserted as a table rather than trusted to a switch nobody reads.
-    inline for (@typeInfo(Site).@"enum".fields) |f| {
-        const site: Site = @enumFromInt(f.value);
+    inline for (@typeInfo(Site).@"enum".field_values) |f_value| {
+        const site: Site = @fromBackingInt(@intCast(f_value));
         _ = site.carrier();
     }
     try testing.expectEqual(Carrier.formula, Site.cell_formula_body.carrier());

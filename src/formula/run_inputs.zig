@@ -231,7 +231,7 @@ pub const Category = enum {
     }
 };
 
-pub const category_count = @typeInfo(Category).@"enum".fields.len;
+pub const category_count = std.meta.fieldNames(Category).len;
 
 /// §9's aggregate byte/count limits. Caller-adjustable in Zig and C;
 /// the CLI and Python fix them at defaults in v1.
@@ -294,8 +294,8 @@ pub const ResourceLimits = struct {
     }
 
     pub fn validate(self: ResourceLimits) RunInputsError!void {
-        inline for (@typeInfo(Category).@"enum".fields) |f| {
-            const cat: Category = @enumFromInt(f.value);
+        inline for (@typeInfo(Category).@"enum".field_values) |f_value| {
+            const cat: Category = @fromBackingInt(@intCast(f_value));
             const v = self.get(cat);
             if (v == 0 or v > hardMaxFor(cat)) return error.LimitOutOfRange;
         }
@@ -338,17 +338,17 @@ pub const Budget = struct {
     /// An allocator that charges `cat`. Must be called on a `Budget`
     /// whose address is stable — the handles point back at it.
     pub fn allocator(self: *Budget, cat: Category) std.mem.Allocator {
-        const i = @intFromEnum(cat);
+        const i = @backingInt(cat);
         self.handles[i] = .{ .owner = self, .cat = cat };
         return .{ .ptr = &self.handles[i], .vtable = &vtable };
     }
 
     pub fn usedBy(self: Budget, cat: Category) u64 {
-        return self.used[@intFromEnum(cat)];
+        return self.used[@backingInt(cat)];
     }
 
     pub fn peakOf(self: Budget, cat: Category) u64 {
-        return self.peak[@intFromEnum(cat)];
+        return self.peak[@backingInt(cat)];
     }
 
     pub fn remaining(self: Budget, cat: Category) u64 {
@@ -365,13 +365,13 @@ pub const Budget = struct {
     }
 
     pub fn release(self: *Budget, cat: Category, n: u64) void {
-        const i = @intFromEnum(cat);
+        const i = @backingInt(cat);
         assert(self.used[i] >= n);
         self.used[i] -= n;
     }
 
     fn tryCharge(self: *Budget, cat: Category, n: u64) bool {
-        const i = @intFromEnum(cat);
+        const i = @backingInt(cat);
         const limit = self.limits.get(cat);
         const next = std.math.add(u64, self.used[i], n) catch {
             if (self.tripped == null) self.tripped = cat;
@@ -514,7 +514,7 @@ pub const WorkCategory = enum {
     }
 };
 
-pub const work_category_count = @typeInfo(WorkCategory).@"enum".fields.len;
+pub const work_category_count = std.meta.fieldNames(WorkCategory).len;
 
 /// §9's work limits. Same contract as `ResourceLimits`: caller-adjustable
 /// in Zig and C, fixed at defaults by the CLI and Python in v1, hard
@@ -588,8 +588,8 @@ pub const WorkLimits = struct {
     }
 
     pub fn validate(self: WorkLimits) RunInputsError!void {
-        inline for (@typeInfo(WorkCategory).@"enum".fields) |f| {
-            const cat: WorkCategory = @enumFromInt(f.value);
+        inline for (@typeInfo(WorkCategory).@"enum".field_values) |f_value| {
+            const cat: WorkCategory = @fromBackingInt(@intCast(f_value));
             const v = self.get(cat);
             if (v == 0 or v > hardMaxFor(cat)) return error.LimitOutOfRange;
         }
@@ -630,16 +630,16 @@ pub const WorkCounters = struct {
     tripped: ?WorkCategory = null,
 
     pub fn usedBy(self: WorkCounters, cat: WorkCategory) u64 {
-        return self.used[@intFromEnum(cat)];
+        return self.used[@backingInt(cat)];
     }
 
     pub fn peakOf(self: WorkCounters, cat: WorkCategory) u64 {
-        return self.peak[@intFromEnum(cat)];
+        return self.peak[@backingInt(cat)];
     }
 
     pub fn charge(self: *WorkCounters, cat: WorkCategory, n: u64) error{LimitExceeded}!void {
         assert(cat.kind() != .per_scope);
-        const i = @intFromEnum(cat);
+        const i = @backingInt(cat);
         const limit = self.limits.get(cat);
         const next = std.math.add(u64, self.used[i], n) catch {
             if (self.tripped == null) self.tripped = cat;
@@ -658,7 +658,7 @@ pub const WorkCounters = struct {
     /// had already done — and a `.per_scope` bound never entered here.
     pub fn release(self: *WorkCounters, cat: WorkCategory, n: u64) void {
         assert(cat.kind() == .depth);
-        const i = @intFromEnum(cat);
+        const i = @backingInt(cat);
         assert(self.used[i] >= n);
         self.used[i] -= n;
     }
@@ -772,21 +772,21 @@ test "run inputs: the two required fields have no defaults" {
     const required = [_][]const u8{ "now_utc_ms", "rng_seed", "limits" };
     var found: usize = 0;
     inline for (required) |want| {
-        inline for (@typeInfo(RunInputs).@"struct".fields) |f| {
-            if (comptime std.mem.eql(u8, f.name, want)) {
+        inline for (@typeInfo(RunInputs).@"struct".field_names, @typeInfo(RunInputs).@"struct".field_attrs) |f, attrs| {
+            if (comptime std.mem.eql(u8, f, want)) {
                 found += 1;
-                try testing.expect(f.default_value_ptr == null);
+                try testing.expect(attrs.default_value_ptr == null);
             }
         }
     }
     try testing.expectEqual(required.len, found);
 
     // And everything else has one, so a caller supplies exactly three.
-    inline for (@typeInfo(RunInputs).@"struct".fields) |f| {
+    inline for (@typeInfo(RunInputs).@"struct".field_names, @typeInfo(RunInputs).@"struct".field_attrs) |f, attrs| {
         const is_required = comptime for (required) |r| {
-            if (std.mem.eql(u8, f.name, r)) break true;
+            if (std.mem.eql(u8, f, r)) break true;
         } else false;
-        if (!is_required) try testing.expect(f.default_value_ptr != null);
+        if (!is_required) try testing.expect(attrs.default_value_ptr != null);
     }
 }
 
@@ -808,9 +808,9 @@ test "run inputs: the UTC offset is validated pre-narrowing" {
 test "effective inputs exclude the two fields §5.5 excludes" {
     // Absent by construction: `deadline` and `cancel` are not fields of
     // `EffectiveRunInputs`, so no filter can forget them.
-    inline for (@typeInfo(EffectiveRunInputs).@"struct".fields) |f| {
-        try testing.expect(!std.mem.eql(u8, f.name, "deadline"));
-        try testing.expect(!std.mem.eql(u8, f.name, "cancel"));
+    inline for (comptime std.meta.fieldNames(EffectiveRunInputs)) |f| {
+        try testing.expect(!std.mem.eql(u8, f, "deadline"));
+        try testing.expect(!std.mem.eql(u8, f, "cancel"));
     }
 
     var flag: u8 = 0;
@@ -855,8 +855,8 @@ test "limits: defaults are §9's, and the hard maximum is 4x" {
     try testing.expectEqual(@as(u64, 1 << 20), l.max_diagnostics_bytes);
     try l.validate();
 
-    inline for (@typeInfo(Category).@"enum".fields) |f| {
-        const cat: Category = @enumFromInt(f.value);
+    inline for (@typeInfo(Category).@"enum".field_values) |f_value| {
+        const cat: Category = @fromBackingInt(@intCast(f_value));
         var raised = l;
         raised.set(cat, ResourceLimits.hardMaxFor(cat));
         try raised.validate();
@@ -873,8 +873,8 @@ test "limits: defaults are §9's, and the hard maximum is 4x" {
 }
 
 test "budget: every category refuses at its own boundary, below, at, and above" {
-    inline for (@typeInfo(Category).@"enum".fields) |f| {
-        const cat: Category = @enumFromInt(f.value);
+    inline for (@typeInfo(Category).@"enum".field_values) |f_value| {
+        const cat: Category = @fromBackingInt(@intCast(f_value));
         var limits: ResourceLimits = .{};
         limits.set(cat, 1024);
 
@@ -949,7 +949,7 @@ test "budget: resize and remap charge only the delta" {
     const after_first = b.usedBy(.run_arena);
     try testing.expect(after_first >= 5);
 
-    try list.appendSlice(a, "x" ** 4096);
+    try list.appendSlice(a, &@as([4096]u8, @splat('x')));
     try testing.expect(b.usedBy(.run_arena) >= 4096);
     // Whatever the growth strategy did, the counter tracks live bytes
     // rather than the sum of every request ever made.
@@ -997,8 +997,8 @@ test "work limits: defaults are §9's, and the hard maximum is 4× unless stated
     try testing.expectEqual(@as(u64, 32_767), l.max_scc_iterations);
     try testing.expectEqual(@as(u64, 3), l.max_dynamic_passes);
 
-    inline for (@typeInfo(WorkCategory).@"enum".fields) |f| {
-        const cat: WorkCategory = @enumFromInt(f.value);
+    inline for (@typeInfo(WorkCategory).@"enum".field_values) |f_value| {
+        const cat: WorkCategory = @fromBackingInt(@intCast(f_value));
         try testing.expectEqual(l.get(cat), WorkLimits.defaultFor(cat));
         // §9's rule is "4× unless stated", and both M5a2 states one.
         // Spelled as a switch rather than as an exception list so a
@@ -1022,8 +1022,8 @@ test "work limits: defaults are §9's, and the hard maximum is 4× unless stated
 }
 
 test "work limits: zero and over-hard-max are both out of range" {
-    inline for (@typeInfo(WorkCategory).@"enum".fields) |f| {
-        const cat: WorkCategory = @enumFromInt(f.value);
+    inline for (@typeInfo(WorkCategory).@"enum".field_values) |f_value| {
+        const cat: WorkCategory = @fromBackingInt(@intCast(f_value));
         var l: WorkLimits = .{};
         try l.validate();
 
@@ -1039,8 +1039,8 @@ test "work limits: zero and over-hard-max are both out of range" {
 }
 
 test "work counters: below, at, and above — per accumulating category" {
-    inline for (@typeInfo(WorkCategory).@"enum".fields) |f| {
-        const cat: WorkCategory = @enumFromInt(f.value);
+    inline for (@typeInfo(WorkCategory).@"enum".field_values) |f_value| {
+        const cat: WorkCategory = @fromBackingInt(@intCast(f_value));
         // A per-scope bound is read by the engine that owns the scope,
         // never charged here. Its own below/at/above boundary tests live
         // with that engine, where the scope exists to be counted.
@@ -1079,8 +1079,8 @@ test "work limits: every category declares a kind, and the two M5a2 adds are per
     var totals: usize = 0;
     var depths: usize = 0;
     var scoped: usize = 0;
-    inline for (@typeInfo(WorkCategory).@"enum".fields) |f| {
-        const cat: WorkCategory = @enumFromInt(f.value);
+    inline for (@typeInfo(WorkCategory).@"enum".field_values) |f_value| {
+        const cat: WorkCategory = @fromBackingInt(@intCast(f_value));
         switch (cat.kind()) {
             .total => totals += 1,
             .depth => depths += 1,

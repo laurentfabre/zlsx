@@ -69,11 +69,11 @@ pub const SheetIndex = enum(u32) {
     _,
 
     pub fn fromInt(v: u32) SheetIndex {
-        return @enumFromInt(v);
+        return @fromBackingInt(@intCast(v));
     }
 
     pub fn toInt(self: SheetIndex) u32 {
-        return @intFromEnum(self);
+        return @backingInt(self);
     }
 };
 
@@ -153,7 +153,7 @@ pub const Layer = enum(u2) {
     computed = 3,
 
     pub fn precedence(self: Layer) u2 {
-        return @intFromEnum(self);
+        return @backingInt(self);
     }
 };
 

@@ -79,24 +79,24 @@ pub const Col = enum(u32) {
 
     pub fn fromZeroBased(v: u32) Error!Col {
         if (v >= max_col_1based) return error.InvalidRef;
-        return @enumFromInt(v);
+        return @fromBackingInt(@intCast(v));
     }
 
     pub fn fromOneBased(v: u32) Error!Col {
         if (v == 0 or v > max_col_1based) return error.InvalidRef;
-        return @enumFromInt(v - 1);
+        return @fromBackingInt(@intCast(v - 1));
     }
 
     pub fn zeroBased(self: Col) u32 {
-        return @intFromEnum(self);
+        return @backingInt(self);
     }
 
     pub fn oneBased(self: Col) u32 {
-        return @intFromEnum(self) + 1;
+        return @backingInt(self) + 1;
     }
 
     pub fn order(a: Col, b: Col) std.math.Order {
-        return std.math.order(@intFromEnum(a), @intFromEnum(b));
+        return std.math.order(@backingInt(a), @backingInt(b));
     }
 };
 
@@ -106,21 +106,21 @@ pub const Row = enum(u32) {
 
     pub fn fromOneBased(v: u32) Error!Row {
         if (v == 0 or v > max_row) return error.InvalidRef;
-        return @enumFromInt(v);
+        return @fromBackingInt(@intCast(v));
     }
 
     pub fn oneBased(self: Row) u32 {
-        return @intFromEnum(self);
+        return @backingInt(self);
     }
 
     /// 0-based row index, for array addressing. Named so the crossing
     /// is never silent.
     pub fn zeroBased(self: Row) u32 {
-        return @intFromEnum(self) - 1;
+        return @backingInt(self) - 1;
     }
 
     pub fn order(a: Row, b: Row) std.math.Order {
-        return std.math.order(@intFromEnum(a), @intFromEnum(b));
+        return std.math.order(@backingInt(a), @backingInt(b));
     }
 };
 

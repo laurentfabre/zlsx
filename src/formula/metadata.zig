@@ -128,7 +128,7 @@ pub const Element = enum {
     ext,
 };
 
-pub const element_count = @typeInfo(Element).@"enum".fields.len;
+pub const element_count = std.meta.fieldNames(Element).len;
 
 pub const ElementTreatment = enum {
     /// The reader builds typed state from it. Its attributes are
@@ -1164,7 +1164,7 @@ fn run(b: *Builder, sc: *Scanner, refusal: *?Refusal) ParseError!void {
                     return error.Refused;
                 };
                 if (depth == 0) saw_root = true;
-                b.counts[@intFromEnum(el)] +|= 1;
+                b.counts[@backingInt(el)] +|= 1;
 
                 openElement(b, el, t, refusal) catch |err| switch (err) {
                     error.OutOfMemory => return error.OutOfMemory,
@@ -1515,8 +1515,8 @@ test "element inventory: every schema element is classified exactly once" {
     try testing.expectEqual(@as(usize, 20), element_inventory.len);
     try testing.expectEqual(element_count, element_inventory.len);
 
-    inline for (@typeInfo(Element).@"enum".fields) |f| {
-        const el: Element = @enumFromInt(f.value);
+    inline for (@typeInfo(Element).@"enum".field_values) |f_value| {
+        const el: Element = @fromBackingInt(@intCast(f_value));
         var seen: usize = 0;
         for (element_inventory) |row| {
             if (row.element == el) seen += 1;
@@ -1571,11 +1571,11 @@ test "element inventory: exactly six elements are interpreted" {
 }
 
 test "type classification: only XLDAPR is interpreted, and unknown has a row" {
-    try testing.expectEqual(@typeInfo(TypeClass).@"enum".fields.len, type_classification.len);
+    try testing.expectEqual(std.meta.fieldNames(TypeClass).len, type_classification.len);
 
     var interpreted: usize = 0;
-    inline for (@typeInfo(TypeClass).@"enum".fields) |f| {
-        const class: TypeClass = @enumFromInt(f.value);
+    inline for (@typeInfo(TypeClass).@"enum".field_values) |f_value| {
+        const class: TypeClass = @fromBackingInt(@intCast(f_value));
         var seen: usize = 0;
         for (type_classification) |row| {
             if (row.class != class) continue;
@@ -1598,8 +1598,8 @@ test "type classification: only XLDAPR is interpreted, and unknown has a row" {
 }
 
 test "refusal: every reason has a plane-2 error, and the split is the documented one" {
-    inline for (@typeInfo(Refusal.Reason).@"enum".fields) |f| {
-        const reason: Refusal.Reason = @enumFromInt(f.value);
+    inline for (@typeInfo(Refusal.Reason).@"enum".field_values) |f_value| {
+        const reason: Refusal.Reason = @fromBackingInt(@intCast(f_value));
         const r: Refusal = .{ .reason = reason };
         const plane = r.planeTwo();
         // Nothing in this file may raise a plane-2 error M2 already owns
@@ -1636,9 +1636,9 @@ test "parse: every element in the inventory is reached, and none is skipped sile
     var md = try parseOk(testing.allocator, fixture_all_elements);
     defer md.deinit(testing.allocator);
 
-    inline for (@typeInfo(Element).@"enum".fields) |f| {
-        const el: Element = @enumFromInt(f.value);
-        if (md.counts[f.value] == 0) {
+    inline for (@typeInfo(Element).@"enum".field_values) |f_value| {
+        const el: Element = @fromBackingInt(@intCast(f_value));
+        if (md.counts[f_value] == 0) {
             std.debug.print("element never reached: {t}\n", .{el});
             return error.TestUnreachedElement;
         }
@@ -1646,7 +1646,7 @@ test "parse: every element in the inventory is reached, and none is skipped sile
     // Two `ext` elements, one of them holding foreign content that is
     // skipped rather than classified — the nested `<deeper/>` is not an
     // element of this schema and must not refuse.
-    try testing.expectEqual(@as(u32, 2), md.counts[@intFromEnum(Element.ext)]);
+    try testing.expectEqual(@as(u32, 2), md.counts[@backingInt(Element.ext)]);
     try testing.expectEqual(@as(u32, 3), md.types.len);
     try testing.expectEqual(@as(usize, 1), md.cell.blocks.len);
     try testing.expectEqual(@as(usize, 2), md.value.blocks.len);
@@ -1899,7 +1899,7 @@ test "parse: namespace prefixes, quoting, and comments do not change the answer"
 test "parse: limits refuse instead of allocating without bound" {
     const many_types =
         "<metadata><metadataTypes>" ++
-        ("<metadataType name=\"X\"/>" ** 8) ++
+        (&@as([8 * "<metadataType name=\"X\"/>".len]u8, @bitCast(@as([8]["<metadataType name=\"X\"/>".len]u8, @splat("<metadataType name=\"X\"/>".*))))) ++
         "</metadataTypes></metadata>";
     var p = try parse(testing.allocator, many_types, .{ .limits = .{ .max_types = 4 } });
     defer p.deinit(testing.allocator);
@@ -1914,7 +1914,7 @@ test "parse: limits refuse instead of allocating without bound" {
 
     const many_blocks =
         "<metadata><cellMetadata>" ++
-        ("<bk><rc t=\"1\"/></bk>" ** 8) ++
+        (&@as([8 * "<bk><rc t=\"1\"/></bk>".len]u8, @bitCast(@as([8]["<bk><rc t=\"1\"/></bk>".len]u8, @splat("<bk><rc t=\"1\"/></bk>".*))))) ++
         "</cellMetadata></metadata>";
     var blocks = try parse(testing.allocator, many_blocks, .{ .limits = .{ .max_blocks = 3 } });
     defer blocks.deinit(testing.allocator);
@@ -1922,7 +1922,7 @@ test "parse: limits refuse instead of allocating without bound" {
 
     const many_records =
         "<metadata><cellMetadata><bk>" ++
-        ("<rc t=\"1\"/>" ** 8) ++
+        (&@as([8 * "<rc t=\"1\"/>".len]u8, @bitCast(@as([8]["<rc t=\"1\"/>".len]u8, @splat("<rc t=\"1\"/>".*))))) ++
         "</bk></cellMetadata></metadata>";
     var records = try parse(testing.allocator, many_records, .{ .limits = .{ .max_records = 3 } });
     defer records.deinit(testing.allocator);
@@ -1930,7 +1930,7 @@ test "parse: limits refuse instead of allocating without bound" {
 
     const deep_foreign =
         "<metadata><extLst><ext uri=\"x\">" ++
-        ("<a>" ** 40) ++ ("</a>" ** 40) ++
+        (&@as([40 * "<a>".len]u8, @bitCast(@as([40]["<a>".len]u8, @splat("<a>".*))))) ++ (&@as([40 * "</a>".len]u8, @bitCast(@as([40]["</a>".len]u8, @splat("</a>".*))))) ++
         "</ext></extLst></metadata>";
     var q = try parse(testing.allocator, deep_foreign, .{ .limits = .{ .max_skip_depth = 8 } });
     defer q.deinit(testing.allocator);

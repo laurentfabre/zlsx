@@ -352,9 +352,9 @@ fn reportHeap(io: std.Io, w: *std.Io.Writer, path: []const u8) !u8 {
     // tallies see what the arena hands out. The gap between them is
     // where M10p's 1.57 MB came from, and no era height can show it.
     const fill = pkg.fill_probe;
-    var tallies: [std.meta.fields(fill.Owner).len]fill.Tally = @splat(.{});
-    inline for (std.meta.fields(fill.Owner), 0..) |f, i| {
-        _ = fill.install(@field(fill.Owner, f.name), &tallies[i]);
+    var tallies: [std.meta.fieldNames(fill.Owner).len]fill.Tally = @splat(.{});
+    inline for (comptime std.meta.fieldNames(fill.Owner), 0..) |f, i| {
+        _ = fill.install(@field(fill.Owner, f), &tallies[i]);
     }
     defer fill.clear();
 
@@ -377,11 +377,11 @@ fn reportHeap(io: std.Io, w: *std.Io.Writer, path: []const u8) !u8 {
     // capacity is what the trace sees, fill is what the pages are,
     // handed is churn, and RSS is the only one a user experiences.
     try w.print("\n--- arena fill (M10q) ---\n", .{});
-    inline for (std.meta.fields(fill.Owner), 0..) |f, i| {
+    inline for (comptime std.meta.fieldNames(fill.Owner), 0..) |f, i| {
         const t = tallies[i];
         try w.print(
             "arena={s} capacity_end={d} fill_peak={d} unfilled={d} handed={d} calls={d}\n",
-            .{ f.name, t.capacity_end, t.peak, t.capacity_end -| t.peak, t.handed, t.calls },
+            .{ f, t.capacity_end, t.peak, t.capacity_end -| t.peak, t.handed, t.calls },
         );
     }
     // Labelled, not reported plainly: in THIS mode the profiler's own
@@ -412,9 +412,9 @@ fn reportFill(io: std.Io, w: *std.Io.Writer, path: []const u8) !u8 {
     const gpa = std.heap.smp_allocator;
 
     const fill = pkg.fill_probe;
-    var tallies: [std.meta.fields(fill.Owner).len]fill.Tally = @splat(.{});
-    inline for (std.meta.fields(fill.Owner), 0..) |f, i| {
-        _ = fill.install(@field(fill.Owner, f.name), &tallies[i]);
+    var tallies: [std.meta.fieldNames(fill.Owner).len]fill.Tally = @splat(.{});
+    inline for (comptime std.meta.fieldNames(fill.Owner), 0..) |f, i| {
+        _ = fill.install(@field(fill.Owner, f), &tallies[i]);
     }
     defer fill.clear();
 
@@ -443,13 +443,13 @@ fn reportFill(io: std.Io, w: *std.Io.Writer, path: []const u8) !u8 {
 
     var cap_total: usize = 0;
     var fill_total: usize = 0;
-    inline for (std.meta.fields(fill.Owner), 0..) |f, i| {
+    inline for (comptime std.meta.fieldNames(fill.Owner), 0..) |f, i| {
         const t = tallies[i];
         cap_total += t.capacity_end;
         fill_total += t.peak;
         try w.print(
             "arena={s} capacity_end={d} fill_peak={d} unfilled={d} handed={d} calls={d}\n",
-            .{ f.name, t.capacity_end, t.peak, t.capacity_end -| t.peak, t.handed, t.calls },
+            .{ f, t.capacity_end, t.peak, t.capacity_end -| t.peak, t.handed, t.calls },
         );
     }
     try w.print(
@@ -461,8 +461,8 @@ fn reportFill(io: std.Io, w: *std.Io.Writer, path: []const u8) !u8 {
     // Printed in carve order so `carved_before_last_read` can be checked
     // against the terms above it rather than taken on trust.
     try w.print("\n--- graph block census (M10w) ---\n", .{});
-    inline for (std.meta.fields(graph_probe.Census)) |f| {
-        try w.print("census {s}={d}\n", .{ f.name, @field(census, f.name) });
+    inline for (comptime std.meta.fieldNames(graph_probe.Census)) |f| {
+        try w.print("census {s}={d}\n", .{ f, @field(census, f) });
     }
     const scratch_at_block = census.owners_bytes + census.refs_bytes +
         census.logs_bytes + census.refs_data_bytes + census.by_coord_bytes +
@@ -482,8 +482,8 @@ fn reportFill(io: std.Io, w: *std.Io.Writer, path: []const u8) !u8 {
     // **not** the maximum: the abandoned rung is gone by then, and only
     // the heap trace sees the two together (§9.1g).
     try w.print("\n--- shared-topology census (M10x) ---\n", .{});
-    inline for (std.meta.fields(shared_probe.Census)) |f| {
-        try w.print("shared {s}={d}\n", .{ f.name, @field(shared, f.name) });
+    inline for (comptime std.meta.fieldNames(shared_probe.Census)) |f| {
+        try w.print("shared {s}={d}\n", .{ f, @field(shared, f) });
     }
     const neighbours = shared.scan_cells_bytes + shared.scan_slots_bytes +
         shared.scan_rows_bytes + shared.sheet_xml_bytes;
@@ -593,8 +593,8 @@ fn residentBytes() ?u64 {
 fn fillPeakTotal() u64 {
     const fill = pkg.fill_probe;
     var total: u64 = 0;
-    inline for (std.meta.fields(fill.Owner)) |f| {
-        if (fill.sinks[@intFromEnum(@field(fill.Owner, f.name))]) |t| total += t.peak;
+    inline for (comptime std.meta.fieldNames(fill.Owner)) |f| {
+        if (fill.sinks[@backingInt(@field(fill.Owner, f))]) |t| total += t.peak;
     }
     return total;
 }
@@ -680,9 +680,9 @@ fn reportPages(io: std.Io, w: *std.Io.Writer, path: []const u8) !u8 {
     @memset(buf, .{ .rss = 0, .fill = 0, .phase = 0 });
 
     const fill = pkg.fill_probe;
-    var tallies: [std.meta.fields(fill.Owner).len]fill.Tally = @splat(.{});
-    inline for (std.meta.fields(fill.Owner), 0..) |f, i| {
-        _ = fill.install(@field(fill.Owner, f.name), &tallies[i]);
+    var tallies: [std.meta.fieldNames(fill.Owner).len]fill.Tally = @splat(.{});
+    inline for (comptime std.meta.fieldNames(fill.Owner), 0..) |f, i| {
+        _ = fill.install(@field(fill.Owner, f), &tallies[i]);
     }
     defer fill.clear();
 
@@ -729,13 +729,13 @@ fn reportPages(io: std.Io, w: *std.Io.Writer, path: []const u8) !u8 {
     try w.writeAll("\n--- arena fill at exit ---\n");
     var cap_total: usize = 0;
     var fill_total: usize = 0;
-    inline for (std.meta.fields(fill.Owner), 0..) |f, i| {
+    inline for (comptime std.meta.fieldNames(fill.Owner), 0..) |f, i| {
         const t = tallies[i];
         cap_total += t.capacity_end;
         fill_total += t.peak;
         try w.print(
             "arena={s} capacity_end={d} fill_peak={d} unfilled={d} handed={d} calls={d}\n",
-            .{ f.name, t.capacity_end, t.peak, t.capacity_end -| t.peak, t.handed, t.calls },
+            .{ f, t.capacity_end, t.peak, t.capacity_end -| t.peak, t.handed, t.calls },
         );
     }
     try w.print(

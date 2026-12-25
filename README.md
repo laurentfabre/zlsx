@@ -11,7 +11,7 @@
   <a href="https://github.com/laurentfabre/zlsx/actions/workflows/fuzz-nightly.yml"><img src="https://github.com/laurentfabre/zlsx/actions/workflows/fuzz-nightly.yml/badge.svg" alt="Fuzz Nightly"></a>
   <a href="https://github.com/laurentfabre/zlsx/releases/latest"><img src="https://img.shields.io/github/v/release/laurentfabre/zlsx" alt="Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Proprietary-red" alt="License: Proprietary"></a>
-  <img src="https://img.shields.io/badge/Zig-0.16.0-f7a41d" alt="Zig 0.16.0">
+  <img src="https://img.shields.io/badge/Zig-0.17.1-f7a41d" alt="Zig 0.17.1">
   <img src="https://img.shields.io/github/last-commit/laurentfabre/zlsx" alt="Last commit">
 </p>
 
@@ -192,6 +192,8 @@ with zlsx.open("workbook.xlsx") as book:
 ```
 
 ### CLI
+
+See the [Zig 0.17.1 compatibility audit and release roadmap](docs/audits/zig-0171.md).
 
 ```bash
 zlsx rows file.xlsx --header | jq .fields          # rows as NDJSON dicts
@@ -568,8 +570,8 @@ Every PR and push to `main` is gated in CI on the full suite:
 | [docs/plans/surface-matrix.md](docs/plans/surface-matrix.md) | What each of Zig / C / Python / CLI has, per entry point — the parity truth |
 | [docs/plans/](docs/plans/) | Design plans for queued work |
 
-Built against **Zig 0.16.0** (`std.Io` writer-gate APIs, `std.zip.Iterator`,
-`std.compress.flate`). zlsx targets Zig 0.16.0 only; older Zig versions are
+Built against **Zig 0.17.1** (`std.Io` writer-gate APIs, `std.zip.Iterator`,
+`std.compress.flate`). zlsx targets Zig 0.17.1 only; older Zig versions are
 unsupported.
 
 ---

@@ -945,7 +945,7 @@ test "collect: long and entity-spelled sheet relationship ids resolve through th
     // place the sheet (the lenient-era `relById` pin, now the strict
     // inventory's). A rid nothing binds refuses with the workbook's
     // verdict.
-    const long_id = "rId" ++ ("x" ** 200);
+    const long_id = "rId" ++ (&@as([200]u8, @splat('x')));
     const cases = [_]struct { name: []const u8, wb_new: []const u8, rels_new: ?[]const u8, ok: bool }{
         .{ .name = "c1.xlsx", .wb_new = "r:id=\"" ++ long_id ++ "\"", .rels_new = "Id=\"" ++ long_id ++ "\"", .ok = true },
         .{ .name = "c2.xlsx", .wb_new = "r:id=\"r&amp;d\"", .rels_new = "Id=\"r&amp;d\"", .ok = true },
@@ -1143,13 +1143,13 @@ test "collect: a spreadsheetDrawing binding the walk cannot spell refuses Malfor
     try fixture.write(testing.allocator, io, path, .default_namespace);
     // A second binding on the URI, one byte past the resolver's limit:
     // an anchor under it would be neither listed nor moved.
-    try fixture.patchPart(testing.allocator, io, path, "xl/drawings/drawing1.xml", "<wsDr ", "<wsDr xmlns:" ++ ("p" ** 101) ++ "=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" ");
+    try fixture.patchPart(testing.allocator, io, path, "xl/drawings/drawing1.xml", "<wsDr ", "<wsDr xmlns:" ++ (&@as([101]u8, @splat('p'))) ++ "=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" ");
     var wb = try workbook_mod.Workbook.open(testing.allocator, io, path);
     defer wb.deinit();
     try testing.expectError(error.MalformedDrawingXml, collect(testing.allocator, &wb));
     // At the limit the binding is followed and the view is whole.
     try fixture.write(testing.allocator, io, path, .default_namespace);
-    try fixture.patchPart(testing.allocator, io, path, "xl/drawings/drawing1.xml", "<wsDr ", "<wsDr xmlns:" ++ ("p" ** 100) ++ "=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" ");
+    try fixture.patchPart(testing.allocator, io, path, "xl/drawings/drawing1.xml", "<wsDr ", "<wsDr xmlns:" ++ (&@as([100]u8, @splat('p'))) ++ "=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" ");
     var wb2 = try workbook_mod.Workbook.open(testing.allocator, io, path);
     defer wb2.deinit();
     var view = try collect(testing.allocator, &wb2);

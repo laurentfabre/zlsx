@@ -176,49 +176,49 @@ fn toCCell(c: xlsx.Cell) CCell {
     const empty_bytes: [*]const u8 = @ptrCast("");
     return switch (c) {
         .empty => .{
-            .tag = @intFromEnum(CellTag.empty),
+            .tag = @backingInt(CellTag.empty),
             .str_len = 0,
             .str_ptr = empty_bytes,
             .i = 0,
             .f = 0,
             .b = 0,
-            ._pad = [_]u8{0} ** 7,
+            ._pad = @as([7]u8, @splat(0)),
         },
         .string => |s| .{
-            .tag = @intFromEnum(CellTag.string),
+            .tag = @backingInt(CellTag.string),
             .str_len = @intCast(s.len),
             .str_ptr = if (s.len == 0) empty_bytes else s.ptr,
             .i = 0,
             .f = 0,
             .b = 0,
-            ._pad = [_]u8{0} ** 7,
+            ._pad = @as([7]u8, @splat(0)),
         },
         .integer => |x| .{
-            .tag = @intFromEnum(CellTag.integer),
+            .tag = @backingInt(CellTag.integer),
             .str_len = 0,
             .str_ptr = empty_bytes,
             .i = x,
             .f = 0,
             .b = 0,
-            ._pad = [_]u8{0} ** 7,
+            ._pad = @as([7]u8, @splat(0)),
         },
         .number => |x| .{
-            .tag = @intFromEnum(CellTag.number),
+            .tag = @backingInt(CellTag.number),
             .str_len = 0,
             .str_ptr = empty_bytes,
             .i = 0,
             .f = x,
             .b = 0,
-            ._pad = [_]u8{0} ** 7,
+            ._pad = @as([7]u8, @splat(0)),
         },
         .boolean => |v| .{
-            .tag = @intFromEnum(CellTag.boolean),
+            .tag = @backingInt(CellTag.boolean),
             .str_len = 0,
             .str_ptr = empty_bytes,
             .i = 0,
             .f = 0,
             .b = if (v) 1 else 0,
-            ._pad = [_]u8{0} ** 7,
+            ._pad = @as([7]u8, @splat(0)),
         },
     };
 }
@@ -1791,28 +1791,28 @@ test "CCell round-trip for each tag" {
     const str_data = "hello";
     {
         const cc = toCCell(.empty);
-        try std.testing.expectEqual(@intFromEnum(CellTag.empty), cc.tag);
+        try std.testing.expectEqual(@backingInt(CellTag.empty), cc.tag);
     }
     {
         const cc = toCCell(.{ .string = str_data });
-        try std.testing.expectEqual(@intFromEnum(CellTag.string), cc.tag);
+        try std.testing.expectEqual(@backingInt(CellTag.string), cc.tag);
         try std.testing.expectEqual(@as(u32, str_data.len), cc.str_len);
         try std.testing.expectEqualStrings(str_data, cc.str_ptr[0..cc.str_len]);
     }
     {
         const cc = toCCell(.{ .integer = 42 });
-        try std.testing.expectEqual(@intFromEnum(CellTag.integer), cc.tag);
+        try std.testing.expectEqual(@backingInt(CellTag.integer), cc.tag);
         try std.testing.expectEqual(@as(i64, 42), cc.i);
     }
     {
         const cc = toCCell(.{ .number = 3.14 });
-        try std.testing.expectEqual(@intFromEnum(CellTag.number), cc.tag);
+        try std.testing.expectEqual(@backingInt(CellTag.number), cc.tag);
         try std.testing.expectApproxEqAbs(@as(f64, 3.14), cc.f, 1e-9);
     }
     {
         const cc_t = toCCell(.{ .boolean = true });
         const cc_f = toCCell(.{ .boolean = false });
-        try std.testing.expectEqual(@intFromEnum(CellTag.boolean), cc_t.tag);
+        try std.testing.expectEqual(@backingInt(CellTag.boolean), cc_t.tag);
         try std.testing.expectEqual(@as(u8, 1), cc_t.b);
         try std.testing.expectEqual(@as(u8, 0), cc_f.b);
     }
@@ -2000,8 +2000,8 @@ const SheetWriterState = struct {
 /// illegal-behavior panics in Debug/ReleaseSafe.
 fn fromCCell(c: CCell) !xlsx.Cell {
     return switch (c.tag) {
-        @intFromEnum(CellTag.empty) => .empty,
-        @intFromEnum(CellTag.string) => blk: {
+        @backingInt(CellTag.empty) => .empty,
+        @backingInt(CellTag.string) => blk: {
             // FFI callers commonly model an empty string as
             // `{ str_ptr = NULL, str_len = 0 }`. Slicing a null
             // many-pointer is UB, so normalise that shape to the
@@ -2014,9 +2014,9 @@ fn fromCCell(c: CCell) !xlsx.Cell {
             }
             break :blk xlsx.Cell{ .string = c.str_ptr[0..c.str_len] };
         },
-        @intFromEnum(CellTag.integer) => .{ .integer = c.i },
-        @intFromEnum(CellTag.number) => .{ .number = c.f },
-        @intFromEnum(CellTag.boolean) => .{ .boolean = c.b != 0 },
+        @backingInt(CellTag.integer) => .{ .integer = c.i },
+        @backingInt(CellTag.number) => .{ .number = c.f },
+        @backingInt(CellTag.boolean) => .{ .boolean = c.b != 0 },
         else => error.BadCellTag,
     };
 }
@@ -2389,7 +2389,7 @@ export fn zlsx_writer_save(
     // Writer.save takes a null-terminated path under the hood when it
     // calls std.Io.Dir.cwd().createFile. std.mem.Allocator.dupeZ hands us a
     // sentinel-terminated copy without hand-rolling it.
-    const owned_path = gpa.dupeZ(u8, path) catch {
+    const owned_path = gpa.dupeSentinel(u8, path, 0) catch {
         writeError(err_buf, err_buf_len, "OutOfMemory");
         return -1;
     };
@@ -2607,7 +2607,7 @@ fn styleFromC(spec: *const CStyle, err_buf: ?[*]u8, err_buf_len: usize) ?writer_
         writeError(err_buf, err_buf_len, "BadFillPattern");
         return null;
     }
-    style.fill_pattern = @enumFromInt(spec.fill_pattern);
+    style.fill_pattern = @fromBackingInt(@intCast(spec.fill_pattern));
 
     // Stage-4 border fields. Side styles map 0..=13 onto BorderStyle.
     const sides: [5]struct { tag: u8, flag: u8, color: u32, out: *writer_mod.BorderSide } = .{
@@ -2622,7 +2622,7 @@ fn styleFromC(spec: *const CStyle, err_buf: ?[*]u8, err_buf_len: usize) ?writer_
             writeError(err_buf, err_buf_len, "BadBorderStyle");
             return null;
         }
-        side.out.style = @enumFromInt(side.tag);
+        side.out.style = @fromBackingInt(@intCast(side.tag));
         if (spec.flags2 & side.flag != 0) side.out.color_argb = side.color;
     }
     style.diagonal_up = spec.diagonal_up != 0;
@@ -3341,16 +3341,16 @@ test "writer: round-trip via reader" {
     const name_str = "Name";
     const age_str = "Age";
     const row1 = [_]CCell{
-        .{ .tag = @intFromEnum(CellTag.string), .str_len = name_str.len, .str_ptr = name_str.ptr, .i = 0, .f = 0, .b = 0, ._pad = [_]u8{0} ** 7 },
-        .{ .tag = @intFromEnum(CellTag.string), .str_len = age_str.len, .str_ptr = age_str.ptr, .i = 0, .f = 0, .b = 0, ._pad = [_]u8{0} ** 7 },
+        .{ .tag = @backingInt(CellTag.string), .str_len = name_str.len, .str_ptr = name_str.ptr, .i = 0, .f = 0, .b = 0, ._pad = @as([7]u8, @splat(0)) },
+        .{ .tag = @backingInt(CellTag.string), .str_len = age_str.len, .str_ptr = age_str.ptr, .i = 0, .f = 0, .b = 0, ._pad = @as([7]u8, @splat(0)) },
     };
     try std.testing.expectEqual(@as(i32, 0), zlsx_sheet_writer_write_row(sw.?, &row1, row1.len, &err_buf, err_buf.len));
 
     // Data row: string + integer.
     const alice_str = "Alice";
     const row2 = [_]CCell{
-        .{ .tag = @intFromEnum(CellTag.string), .str_len = alice_str.len, .str_ptr = alice_str.ptr, .i = 0, .f = 0, .b = 0, ._pad = [_]u8{0} ** 7 },
-        .{ .tag = @intFromEnum(CellTag.integer), .str_len = 0, .str_ptr = empty_bytes, .i = 30, .f = 0, .b = 0, ._pad = [_]u8{0} ** 7 },
+        .{ .tag = @backingInt(CellTag.string), .str_len = alice_str.len, .str_ptr = alice_str.ptr, .i = 0, .f = 0, .b = 0, ._pad = @as([7]u8, @splat(0)) },
+        .{ .tag = @backingInt(CellTag.integer), .str_len = 0, .str_ptr = empty_bytes, .i = 30, .f = 0, .b = 0, ._pad = @as([7]u8, @splat(0)) },
     };
     try std.testing.expectEqual(@as(i32, 0), zlsx_sheet_writer_write_row(sw.?, &row2, row2.len, &err_buf, err_buf.len));
 
@@ -3550,7 +3550,7 @@ test "writer C ABI: add_data_validation_numeric + custom round-trip via reader" 
     // Need at least one row so the writer emits the sheet.
     const hdr = "hdr";
     const row = [_]CCell{
-        .{ .tag = @intFromEnum(CellTag.string), .str_len = hdr.len, .str_ptr = hdr.ptr, .i = 0, .f = 0, .b = 0, ._pad = [_]u8{0} ** 7 },
+        .{ .tag = @backingInt(CellTag.string), .str_len = hdr.len, .str_ptr = hdr.ptr, .i = 0, .f = 0, .b = 0, ._pad = @as([7]u8, @splat(0)) },
     };
     try std.testing.expectEqual(@as(i32, 0), zlsx_sheet_writer_write_row(sw.?, &row, row.len, &err_buf, err_buf.len));
     try std.testing.expectEqual(@as(i32, 0), zlsx_writer_save(w.?, tmp_path.ptr, tmp_path.len, &err_buf, err_buf.len));
@@ -3826,7 +3826,7 @@ test "writer C ABI: add_merged_cell round-trips + rejects bad ranges" {
     const one_str = "x";
     const empty_bytes: [*]const u8 = @ptrCast("");
     const row = [_]CCell{
-        .{ .tag = @intFromEnum(CellTag.string), .str_len = one_str.len, .str_ptr = one_str.ptr, .i = 0, .f = 0, .b = 0, ._pad = [_]u8{0} ** 7 },
+        .{ .tag = @backingInt(CellTag.string), .str_len = one_str.len, .str_ptr = one_str.ptr, .i = 0, .f = 0, .b = 0, ._pad = @as([7]u8, @splat(0)) },
     };
     _ = empty_bytes;
     try std.testing.expectEqual(@as(i32, 0), zlsx_sheet_writer_write_row(sw.?, &row, row.len, &err_buf, err_buf.len));
@@ -4031,9 +4031,9 @@ test "writer C ABI: write_row_with_formulas round-trips through reader" {
 
     // Row 1: A1=2, B1=3, C1=A1+B1 (cached as 5).
     const row = [_]CCell{
-        .{ .tag = @intFromEnum(CellTag.integer), .str_len = 0, .str_ptr = @ptrCast(""), .i = 2, .f = 0, .b = 0, ._pad = [_]u8{0} ** 7 },
-        .{ .tag = @intFromEnum(CellTag.integer), .str_len = 0, .str_ptr = @ptrCast(""), .i = 3, .f = 0, .b = 0, ._pad = [_]u8{0} ** 7 },
-        .{ .tag = @intFromEnum(CellTag.integer), .str_len = 0, .str_ptr = @ptrCast(""), .i = 5, .f = 0, .b = 0, ._pad = [_]u8{0} ** 7 },
+        .{ .tag = @backingInt(CellTag.integer), .str_len = 0, .str_ptr = @ptrCast(""), .i = 2, .f = 0, .b = 0, ._pad = @as([7]u8, @splat(0)) },
+        .{ .tag = @backingInt(CellTag.integer), .str_len = 0, .str_ptr = @ptrCast(""), .i = 3, .f = 0, .b = 0, ._pad = @as([7]u8, @splat(0)) },
+        .{ .tag = @backingInt(CellTag.integer), .str_len = 0, .str_ptr = @ptrCast(""), .i = 5, .f = 0, .b = 0, ._pad = @as([7]u8, @splat(0)) },
     };
     const formula_c1 = "A1+B1";
     const formula_ptrs = [_][*]const u8{ @ptrCast(""), @ptrCast(""), formula_c1.ptr };
@@ -4147,7 +4147,7 @@ test "writer C ABI: add_hyperlink + add_internal_hyperlink round-trip" {
     ));
     const x = "x";
     const row = [_]CCell{
-        .{ .tag = @intFromEnum(CellTag.string), .str_len = x.len, .str_ptr = x.ptr, .i = 0, .f = 0, .b = 0, ._pad = [_]u8{0} ** 7 },
+        .{ .tag = @backingInt(CellTag.string), .str_len = x.len, .str_ptr = x.ptr, .i = 0, .f = 0, .b = 0, ._pad = @as([7]u8, @splat(0)) },
     };
     try std.testing.expectEqual(@as(i32, 0), zlsx_sheet_writer_write_row(sw.?, &row, row.len, &err_buf, err_buf.len));
     try std.testing.expectEqual(@as(i32, 0), zlsx_writer_save(w.?, tmp_path.ptr, tmp_path.len, &err_buf, err_buf.len));
@@ -4202,7 +4202,7 @@ test "editor C ABI: open + append_row + save round-trip" {
     }
 
     var err_buf: [128]u8 = undefined;
-    const path_z = try std.testing.allocator.dupeZ(u8, src_path);
+    const path_z = try std.testing.allocator.dupeSentinel(u8, src_path, 0);
     defer std.testing.allocator.free(path_z);
     const ed = zlsx_editor_open(path_z.ptr, &err_buf, err_buf.len);
     try std.testing.expect(ed != null);
@@ -4212,9 +4212,9 @@ test "editor C ABI: open + append_row + save round-trip" {
     const beta_str = "beta";
     const empty_bytes: [*]const u8 = @ptrCast("");
     const row = [_]CCell{
-        .{ .tag = @intFromEnum(CellTag.string), .str_len = beta_str.len, .str_ptr = beta_str.ptr, .i = 0, .f = 0, .b = 0, ._pad = [_]u8{0} ** 7 },
-        .{ .tag = @intFromEnum(CellTag.integer), .str_len = 0, .str_ptr = empty_bytes, .i = 42, .f = 0, .b = 0, ._pad = [_]u8{0} ** 7 },
-        .{ .tag = @intFromEnum(CellTag.boolean), .str_len = 0, .str_ptr = empty_bytes, .i = 0, .f = 0, .b = 1, ._pad = [_]u8{0} ** 7 },
+        .{ .tag = @backingInt(CellTag.string), .str_len = beta_str.len, .str_ptr = beta_str.ptr, .i = 0, .f = 0, .b = 0, ._pad = @as([7]u8, @splat(0)) },
+        .{ .tag = @backingInt(CellTag.integer), .str_len = 0, .str_ptr = empty_bytes, .i = 42, .f = 0, .b = 0, ._pad = @as([7]u8, @splat(0)) },
+        .{ .tag = @backingInt(CellTag.boolean), .str_len = 0, .str_ptr = empty_bytes, .i = 0, .f = 0, .b = 1, ._pad = @as([7]u8, @splat(0)) },
     };
     const rc = zlsx_editor_append_row(ed.?, 0, &row, row.len, &err_buf, err_buf.len);
     try std.testing.expectEqual(@as(i32, 0), rc);
@@ -4241,13 +4241,13 @@ test "fromCCell: null str_ptr with str_len=0 normalises to empty string" {
     // Common FFI shape for an empty string. Slicing a null many-pointer
     // would be UB; we should return the empty-string sentinel cleanly.
     const c: CCell = .{
-        .tag = @intFromEnum(CellTag.string),
+        .tag = @backingInt(CellTag.string),
         .str_len = 0,
         .str_ptr = @ptrFromInt(0),
         .i = 0,
         .f = 0,
         .b = 0,
-        ._pad = [_]u8{0} ** 7,
+        ._pad = @as([7]u8, @splat(0)),
     };
     const got = try fromCCell(c);
     try std.testing.expectEqualStrings("", got.string);
@@ -4255,13 +4255,13 @@ test "fromCCell: null str_ptr with str_len=0 normalises to empty string" {
 
 test "fromCCell: null str_ptr with str_len>0 is rejected" {
     const c: CCell = .{
-        .tag = @intFromEnum(CellTag.string),
+        .tag = @backingInt(CellTag.string),
         .str_len = 4,
         .str_ptr = @ptrFromInt(0),
         .i = 0,
         .f = 0,
         .b = 0,
-        ._pad = [_]u8{0} ** 7,
+        ._pad = @as([7]u8, @splat(0)),
     };
     try std.testing.expectError(error.BadCellTag, fromCCell(c));
 }
@@ -4289,7 +4289,7 @@ test "fuzz fromCCell: random tags never panic" {
             .i = rng.int(i64),
             .f = rng.float(f64),
             .b = rng.int(u8),
-            ._pad = [_]u8{0} ** 7,
+            ._pad = @as([7]u8, @splat(0)),
         };
         const got = fromCCell(c) catch |e| {
             try std.testing.expect(e == error.BadCellTag);
@@ -4425,7 +4425,7 @@ test "fuzz writer via C ABI: random operations round-trip" {
                     .i = rng.intRangeAtMost(i64, -(1 << 40), 1 << 40),
                     .f = rng.float(f64) * 1000,
                     .b = @intFromBool(rng.boolean()),
-                    ._pad = [_]u8{0} ** 7,
+                    ._pad = @as([7]u8, @splat(0)),
                 };
             }
 
@@ -4530,8 +4530,8 @@ test "fuzz C ABI: interleaved book + rows handles refcount correctly" {
     var err: [128]u8 = undefined;
 
     for (0..iters) |_| {
-        var book_handles: [4]?*Book = [_]?*Book{null} ** 4;
-        var rows_handles: [8]?*Rows = [_]?*Rows{null} ** 8;
+        var book_handles: [4]?*Book = @as([4]?*Book, @splat(null));
+        var rows_handles: [8]?*Rows = @as([8]?*Rows, @splat(null));
 
         // Open 1-4 books (all pointing at the same file — refcount is
         // per-handle, so this gives us independent copies of the state).
@@ -4616,13 +4616,13 @@ test "fuzz C ABI writer: NULL err_buf + zero-cell rows" {
             const nc = rng.intRangeAtMost(usize, 0, cells.len);
             for (0..nc) |ci| {
                 cells[ci] = .{
-                    .tag = @intFromEnum(CellTag.empty),
+                    .tag = @backingInt(CellTag.empty),
                     .str_len = 0,
                     .str_ptr = @ptrCast("".ptr),
                     .i = 0,
                     .f = 0,
                     .b = 0,
-                    ._pad = [_]u8{0} ** 7,
+                    ._pad = @as([7]u8, @splat(0)),
                 };
             }
             _ = zlsx_sheet_writer_write_row(sw.?, if (nc == 0) null else &cells, nc, null, 0);
@@ -4669,7 +4669,7 @@ test "fuzz C ABI: random u32 tag in CCell never panics through full row" {
                 .i = rng.int(i64),
                 .f = rng.float(f64),
                 .b = rng.int(u8),
-                ._pad = [_]u8{0} ** 7,
+                ._pad = @as([7]u8, @splat(0)),
             };
         }
         // Must either return 0 (all tags valid) or -1 (at least one
@@ -5448,8 +5448,8 @@ fn statusOf(e: anyerror) i32 {
         error.Cancelled => return ZLSX_CANCELLED,
         else => {},
     }
-    inline for (@typeInfo(PlaneTwo).@"enum".fields) |f| {
-        if (std.mem.eql(u8, f.name, @errorName(e))) return ZLSX_REFUSED;
+    inline for (comptime std.meta.fieldNames(PlaneTwo)) |f| {
+        if (std.mem.eql(u8, f, @errorName(e))) return ZLSX_REFUSED;
     }
     // S3a: the structural edits' and the pivots read's own vocabulary —
     // no plane, but a statement about the workbook all the same.
@@ -5462,8 +5462,8 @@ fn diagSetError(diag: ?*CDiag, name: []const u8) void {
     const n = @min(name.len, d.error_name.len - 1);
     @memcpy(d.error_name[0..n], name[0..n]);
     d.error_name[n] = 0;
-    inline for (@typeInfo(PlaneTwo).@"enum".fields) |f| {
-        if (std.mem.eql(u8, f.name, name)) d.plane = f.value;
+    inline for (comptime std.meta.fieldNames(PlaneTwo), @typeInfo(PlaneTwo).@"enum".field_values) |f, f_value| {
+        if (std.mem.eql(u8, f, name)) d.plane = f_value;
     }
 }
 
@@ -5565,7 +5565,7 @@ fn censusToC(census: anytype) error{OutOfMemory}!?[]CCensusEntry {
     if (census.len == 0) return null;
     const arr = try gpa.alloc(CCensusEntry, census.len);
     for (census, arr) |u, *dst| dst.* = .{
-        .plane = @intFromEnum(u.plane),
+        .plane = @backingInt(u.plane),
         .sheet = u.sheet,
         .row = u.row,
         .col = u.col,
@@ -7234,11 +7234,11 @@ test "zlsx_status_v1: the fourteen plane values are pinned ABI" {
         "FormulaResultNotRepresentable",
         "FormulaLimitExceeded",
     };
-    const fields = @typeInfo(PlaneTwo).@"enum".fields;
+    const fields = std.meta.fieldNames(PlaneTwo);
     try std.testing.expectEqual(names.len, fields.len);
-    inline for (fields, 0..) |f, i| {
-        try std.testing.expectEqualStrings(names[i], f.name);
-        try std.testing.expectEqual(i, f.value);
+    inline for (fields, @typeInfo(PlaneTwo).@"enum".field_values, 0..) |f, f_value, i| {
+        try std.testing.expectEqualStrings(names[i], f);
+        try std.testing.expectEqual(i, f_value);
     }
 }
 
@@ -7388,7 +7388,7 @@ test "M9a1 end-to-end: recalculate rewrites the stale cell, evaluate reads, mark
     const f_bad = "=1+";
     try std.testing.expectEqual(ZLSX_REFUSED, zlsx_editor_evaluate(ed, f_bad.ptr, f_bad.len, 0, 0, 0, &crun, &val, null, &diag, &err_buf, err_buf.len));
     try std.testing.expectEqualStrings("FormulaMalformedInput", std.mem.sliceTo(&diag.error_name, 0));
-    try std.testing.expectEqual(@intFromEnum(PlaneTwo.FormulaMalformedInput), diag.plane);
+    try std.testing.expectEqual(@backingInt(PlaneTwo.FormulaMalformedInput), diag.plane);
     zlsx_diag_release(&diag);
 
     // §5.7.7's mark-only transaction over the same handle.
@@ -7473,7 +7473,7 @@ test "M9a1 narrowing: every boundary rejects what the engine never sees" {
         @memset(big, 'A');
         try std.testing.expectEqual(ZLSX_REFUSED, zlsx_editor_evaluate(ed, big.ptr, big.len, 0, 0, 0, &crun, &val, null, &diag, &err_buf, err_buf.len));
         try std.testing.expectEqualStrings("FormulaLimitExceeded", std.mem.sliceTo(&diag.error_name, 0));
-        try std.testing.expectEqual(@intFromEnum(PlaneTwo.FormulaLimitExceeded), diag.plane);
+        try std.testing.expectEqual(@backingInt(PlaneTwo.FormulaLimitExceeded), diag.plane);
     }
 
     // NULL where required.
@@ -7784,12 +7784,12 @@ test "M9a2 refusal: the diag census names the refusing cell across the boundary"
     diag.struct_size = @sizeOf(CDiag);
     try std.testing.expectEqual(ZLSX_REFUSED, zlsx_editor_recalculate(ed, &crun, &report, &diag, &err_buf, err_buf.len));
     try std.testing.expectEqualStrings("FormulaUnsupportedFunction", std.mem.sliceTo(&diag.error_name, 0));
-    try std.testing.expectEqual(@intFromEnum(PlaneTwo.FormulaUnsupportedFunction), diag.plane);
+    try std.testing.expectEqual(@backingInt(PlaneTwo.FormulaUnsupportedFunction), diag.plane);
     // M9a1 shipped this census empty (decision 4); M9a2 makes it name
     // the refusing cell: B1 = row 1 (1-based), col 1 (0-based).
     try std.testing.expectEqual(@as(usize, 1), diag.census_len);
     const entry = diag.census.?[0];
-    try std.testing.expectEqual(@intFromEnum(PlaneTwo.FormulaUnsupportedFunction), entry.plane);
+    try std.testing.expectEqual(@backingInt(PlaneTwo.FormulaUnsupportedFunction), entry.plane);
     try std.testing.expectEqual(@as(u32, 0), entry.sheet);
     try std.testing.expectEqual(@as(u32, 1), entry.row);
     try std.testing.expectEqual(@as(u32, 1), entry.col);
@@ -9193,7 +9193,7 @@ test "S3b anchors_ndjson: an inventory the read cannot serve refuses whole, type
         // an anchor under it would be neither listed nor moved, so the
         // strict read refuses the drawing (the namespace-aware drawing
         // slice).
-        .{ .name = "s3b_anchors_nsbind.xlsx", .part = "xl/drawings/drawing1.xml", .old = "<xdr:wsDr ", .new = "<xdr:wsDr xmlns:" ++ ("p" ** 101) ++ "=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" ", .verdict = "MalformedDrawingXml" },
+        .{ .name = "s3b_anchors_nsbind.xlsx", .part = "xl/drawings/drawing1.xml", .old = "<xdr:wsDr ", .new = "<xdr:wsDr xmlns:" ++ (&@as([101]u8, @splat('p'))) ++ "=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" ", .verdict = "MalformedDrawingXml" },
     };
     for (cases) |case| {
         const path = try writeS3bAnchorsFixture(io, &tt, case.name);
@@ -9789,7 +9789,7 @@ test "S3a: what the lazy reads raise crosses as the workbook's verdict, not the 
     {
         const path = try writeS3aFixture(io, &tt, "s3a_longname.xlsx");
         defer alloc.free(path);
-        try zlsx_pkg.pivots.fixture.patchPart(alloc, io, path, "xl/workbook.xml", "name=\"Second\"", "name=\"" ++ ("S" ** 130) ++ "\"");
+        try zlsx_pkg.pivots.fixture.patchPart(alloc, io, path, "xl/workbook.xml", "name=\"Second\"", "name=\"" ++ (&@as([130]u8, @splat('S'))) ++ "\"");
         const ed = zlsx_editor_open(path.ptr, &err_buf, err_buf.len) orelse return error.TestUnexpectedResult;
         defer zlsx_editor_close(ed);
         var diag = freshDiag();
@@ -10015,9 +10015,9 @@ test "S3b sheet_state: the codes are the header's, in the reader enum's order, a
     // reader's own `toString` — what `zlsx list-sheets` prints. Pinned
     // here because `zig build test` is the hard CI gate; the Python
     // parity test runs only on the best-effort Windows lane.
-    try std.testing.expectEqual(@as(u32, 0), @intFromEnum(xlsx.SheetState.visible));
-    try std.testing.expectEqual(@as(u32, 1), @intFromEnum(xlsx.SheetState.hidden));
-    try std.testing.expectEqual(@as(u32, 2), @intFromEnum(xlsx.SheetState.very_hidden));
+    try std.testing.expectEqual(@as(u32, 0), @backingInt(xlsx.SheetState.visible));
+    try std.testing.expectEqual(@as(u32, 1), @backingInt(xlsx.SheetState.hidden));
+    try std.testing.expectEqual(@as(u32, 2), @backingInt(xlsx.SheetState.very_hidden));
     try std.testing.expectEqualStrings("visible", xlsx.SheetState.visible.toString());
     try std.testing.expectEqualStrings("hidden", xlsx.SheetState.hidden.toString());
     try std.testing.expectEqualStrings("veryHidden", xlsx.SheetState.very_hidden.toString());
@@ -10065,7 +10065,7 @@ test "S3b sheet_state: the reader's <sheet state> through the C ABI — the sche
         var cells_len: usize = 0;
         try std.testing.expectEqual(@as(i32, 1), zlsx_rows_next(rows.?, &cells_ptr, &cells_len, &err_buf, err_buf.len));
         try std.testing.expectEqual(@as(usize, 1), cells_len);
-        try std.testing.expectEqual(@intFromEnum(CellTag.string), cells_ptr[0].tag);
+        try std.testing.expectEqual(@backingInt(CellTag.string), cells_ptr[0].tag);
         try std.testing.expectEqualStrings("Secret", cells_ptr[0].str_ptr[0..cells_ptr[0].str_len]);
         try std.testing.expectEqual(@as(i32, 0), zlsx_rows_next(rows.?, &cells_ptr, &cells_len, &err_buf, err_buf.len));
     }
@@ -10180,7 +10180,7 @@ test "S3e lazy sheets: the lazy opener defers every sheet; preload, stream_sheet
         try std.testing.expectEqual(@as(i32, 1), zlsx_rows_next(rows, &cells_ptr, &cells_len, &err_buf, err_buf.len));
         try std.testing.expectEqual(@as(usize, 2), cells_len);
         try std.testing.expectEqualStrings("Two", cells_ptr[0].str_ptr[0..cells_ptr[0].str_len]);
-        try std.testing.expectEqual(@intFromEnum(CellTag.integer), cells_ptr[1].tag);
+        try std.testing.expectEqual(@backingInt(CellTag.integer), cells_ptr[1].tag);
         try std.testing.expectEqual(@as(i32, 0), zlsx_rows_next(rows, &cells_ptr, &cells_len, &err_buf, err_buf.len));
     }
     // rows_open: the legacy opener is the same on-demand load.
@@ -10761,12 +10761,12 @@ fn expectNoRowAt(rows: *Rows, col: usize) !void {
 }
 
 fn expectCellString(cell: CCell, want: []const u8) !void {
-    try std.testing.expectEqual(@intFromEnum(CellTag.string), cell.tag);
+    try std.testing.expectEqual(@backingInt(CellTag.string), cell.tag);
     try std.testing.expectEqualStrings(want, cell.str_ptr[0..cell.str_len]);
 }
 
 fn expectCellInt(cell: CCell, want: i64) !void {
-    try std.testing.expectEqual(@intFromEnum(CellTag.integer), cell.tag);
+    try std.testing.expectEqual(@backingInt(CellTag.integer), cell.tag);
     try std.testing.expectEqual(want, cell.i);
 }
 
@@ -10812,7 +10812,7 @@ test "S3b rows formulas: the reader's three side channels through the C ABI — 
     try S3b11Probe.at(rows.?, 1).expectFormula("\"x\"&\"y\"<>A1");
     try expectCellString(cells_ptr[1], "xy");
     try S3b11Probe.at(rows.?, 2).expectFormula("A1/0");
-    try std.testing.expectEqual(@intFromEnum(CellTag.empty), cells_ptr[2].tag);
+    try std.testing.expectEqual(@backingInt(CellTag.empty), cells_ptr[2].tag);
     try expectNoRowAt(rows.?, 3);
 
     // Row 3 — a shared base and its slave, an error cell, and a formula
@@ -10845,7 +10845,7 @@ test "S3b rows formulas: the reader's three side channels through the C ABI — 
     // literal keeps its bytes.
     try std.testing.expectEqual(@as(i32, 1), zlsx_rows_next(rows.?, &cells_ptr, &cells_len, &err_buf, err_buf.len));
     try std.testing.expectEqual(@as(usize, 2), cells_len);
-    try std.testing.expectEqual(@intFromEnum(CellTag.empty), cells_ptr[0].tag);
+    try std.testing.expectEqual(@backingInt(CellTag.empty), cells_ptr[0].tag);
     try S3b11Probe.at(rows.?, 0).expectNone(1);
     try S3b11Probe.at(rows.?, 1).expectError("#REF!");
     try expectCellString(cells_ptr[1], "#REF!");
@@ -11192,7 +11192,7 @@ test "namespace-aware drawings: openpyxl's default-namespace drawing is listed a
             defer store.deinit();
             try store.save(io, rejected_path);
         }
-        try zlsx_pkg.anchors_ndjson.fixture.patchPart(alloc, io, rejected_path, "xl/drawings/drawing1.xml", "<wsDr ", "<wsDr xmlns:" ++ ("p" ** 101) ++ "=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" ");
+        try zlsx_pkg.anchors_ndjson.fixture.patchPart(alloc, io, rejected_path, "xl/drawings/drawing1.xml", "<wsDr ", "<wsDr xmlns:" ++ (&@as([101]u8, @splat('p'))) ++ "=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" ");
         const ed = zlsx_editor_open(rejected_path.ptr, &err_buf, err_buf.len) orelse return error.TestUnexpectedResult;
         defer zlsx_editor_close(ed);
         var diag = freshDiag();
@@ -13292,7 +13292,7 @@ test "S3c set_embeddings refusals that used to fire after the parts: the package
         defer alloc.free(path);
         const ed = zlsx_editor_open(path.ptr, &err_buf, err_buf.len) orelse return error.TestUnexpectedResult;
         defer zlsx_editor_close(ed);
-        const long_model = [_]u8{'m'} ** 3300;
+        const long_model = @as([3300]u8, @splat('m'));
         var diag = freshDiag();
         try std.testing.expectEqual(ZLSX_REFUSED, s3cSet(ed, &long_model, 3, "f32", &covs, 0, &diag, &err_buf));
         try std.testing.expectEqualStrings("EmbeddingExceedsArchiveLimit", diagName(&diag));
@@ -13852,10 +13852,10 @@ fn expectPruneCounts(report: CPruneReport, redacted: u64, stale: u64, fresh: u64
     try std.testing.expectEqual(valid_empty, report.valid_empty);
 }
 
-const s3c3_blank_cell = CCell{ .tag = @intFromEnum(CellTag.empty), .str_len = 0, .str_ptr = null, .i = 0, .f = 0, .b = 0, ._pad = [_]u8{0} ** 7 };
+const s3c3_blank_cell = CCell{ .tag = @backingInt(CellTag.empty), .str_len = 0, .str_ptr = null, .i = 0, .f = 0, .b = 0, ._pad = @as([7]u8, @splat(0)) };
 
 fn s3cStringCell(s: []const u8) CCell {
-    return .{ .tag = @intFromEnum(CellTag.string), .str_len = @intCast(s.len), .str_ptr = s.ptr, .i = 0, .f = 0, .b = 0, ._pad = [_]u8{0} ** 7 };
+    return .{ .tag = @backingInt(CellTag.string), .str_len = @intCast(s.len), .str_ptr = s.ptr, .i = 0, .f = 0, .b = 0, ._pad = @as([7]u8, @splat(0)) };
 }
 
 /// The S3c fixture with the `title` coverage written over the read's
@@ -14836,7 +14836,7 @@ test "S3d slice 1 editor styles: statements about the call are -1 with the name 
         try expectCase(zlsx_editor_set_cell_style(ed, c.sheet, c.row, c.col, c.style, &diag, &err_buf, err_buf.len), c.name, &err_buf, &diag);
     }
     // Appended rows on the sheet.
-    const cell: CCell = .{ .tag = @intFromEnum(CellTag.number), .str_len = 0, .str_ptr = null, .i = 0, .f = 9, .b = 0, ._pad = .{0} ** 7 };
+    const cell: CCell = .{ .tag = @backingInt(CellTag.number), .str_len = 0, .str_ptr = null, .i = 0, .f = 9, .b = 0, ._pad = @splat(0) };
     try std.testing.expectEqual(@as(i32, 0), zlsx_editor_append_row(ed, 1, @ptrCast(&cell), 1, &err_buf, err_buf.len));
     try expectCase(zlsx_editor_set_cell_style(ed, 1, 1, 0, 0, &diag, &err_buf, err_buf.len), "SheetHasUnsavedAppends", &err_buf, &diag);
     try std.testing.expect(!s3d1Staged(ed));

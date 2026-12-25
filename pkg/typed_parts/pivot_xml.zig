@@ -885,7 +885,7 @@ pub fn parseTableDefinition(allocator: Allocator, xml: []const u8) Error!TableDe
     errdefer def.deinit(allocator);
 
     var have_location = false;
-    var seen = std.enums.EnumSet(enum { fields, rows, cols, pages, data, style }).initEmpty();
+    var seen = std.enums.EnumSet(enum { fields, rows, cols, pages, data, style }).empty;
     var kids = Children.init(xml, root.hit, root.body_end, p, root.env);
     while (try kids.next()) |k| {
         if (std.mem.eql(u8, k.local, "location")) {

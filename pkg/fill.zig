@@ -74,12 +74,12 @@ pub const Tally = struct {
 /// bench probe installs tallies before the run and reads them after.
 /// Not thread-safe by construction: the recalc pipeline is
 /// single-threaded and the probe runs one workload at a time.
-pub var sinks: [std.meta.fields(Owner).len]?*Tally = @splat(null);
+pub var sinks: [std.meta.fieldNames(Owner).len]?*Tally = @splat(null);
 
 /// Install a tally for `owner`. Returns the previous one so a caller can
 /// restore it; the bench does not, because it owns the whole process.
 pub fn install(owner: Owner, t: ?*Tally) ?*Tally {
-    const i = @intFromEnum(owner);
+    const i = @backingInt(owner);
     const prev = sinks[i];
     sinks[i] = t;
     return prev;
@@ -114,7 +114,7 @@ pub const Arena = struct {
     pub fn init(child: std.mem.Allocator, owner: Owner) Arena {
         return .{
             .inner = std.heap.ArenaAllocator.init(child),
-            .tally = sinks[@intFromEnum(owner)],
+            .tally = sinks[@backingInt(owner)],
         };
     }
 

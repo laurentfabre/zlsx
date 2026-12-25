@@ -378,7 +378,7 @@ pub const Editor = struct {
                 .uncompressed_size = cdfh_ptr.uncompressed_size,
                 .cdfh_offset = @intCast(p),
                 .cdfh_total_len = @intCast(cdfh_total),
-                .compression_method = @intFromEnum(cdfh_ptr.compression_method),
+                .compression_method = @backingInt(cdfh_ptr.compression_method),
                 .gp_flags_raw = flags_word,
             });
 

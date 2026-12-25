@@ -979,8 +979,8 @@ fn redactSlot(
 /// (`embedding_part.Error`) — the set `pruneEmbeddings` folds under
 /// `MalformedEmbeddingSet` when the index read raises it.
 fn isEmbeddingPartError(e: anyerror) bool {
-    inline for (@typeInfo(embedding_part.Error).error_set.?) |f| {
-        if (e == @field(anyerror, f.name)) return true;
+    inline for (@typeInfo(embedding_part.Error).error_set.error_names.?) |f| {
+        if (e == @field(anyerror, f)) return true;
     }
     return false;
 }
@@ -5050,7 +5050,7 @@ pub const Workbook = struct {
         const src = part.bytes;
         // Nothing to strip unless the prefix is spelled — or could be
         // hidden behind a character reference.
-        if (std.ascii.indexOfIgnoreCase(src, recovery_record.NAME_PREFIX) == null and
+        if (std.ascii.findIgnoreCase(src, recovery_record.NAME_PREFIX) == null and
             std.mem.indexOf(u8, src, "&#") == null) return null;
 
         var out: std.ArrayListUnmanaged(u8) = .empty;
@@ -13840,7 +13840,7 @@ const StylesTable = enum(u8) {
     colors,
     ext_lst,
 
-    const count = @typeInfo(StylesTable).@"enum".fields.len;
+    const count = std.meta.fieldNames(StylesTable).len;
     /// The tables the fresh emitter owns — every one the splice may
     /// extend or create.
     const owned_count = 8;
@@ -13937,7 +13937,7 @@ const StylesLayout = struct {
     max_num_fmt_id: ?u32,
 
     fn block(self: *const StylesLayout, t: StylesTable) ?StylesTableBlock {
-        return self.blocks[@intFromEnum(t)];
+        return self.blocks[@backingInt(t)];
     }
 
     fn records(self: *const StylesLayout, t: StylesTable) u32 {
@@ -13970,7 +13970,7 @@ const StylesLayout = struct {
     /// before it in the schema that the part holds, else right after
     /// the root's open tag.
     fn slotFor(self: *const StylesLayout, t: StylesTable) usize {
-        var i = @intFromEnum(t);
+        var i = @backingInt(t);
         while (i > 0) {
             i -= 1;
             if (self.blocks[i]) |b| return b.end;
@@ -14101,7 +14101,7 @@ fn scanStylesPart(xml: []const u8) Error!StylesLayout {
 
     var layout: StylesLayout = .{
         .root = root,
-        .blocks = .{null} ** StylesTable.count,
+        .blocks = @splat(null),
         .max_num_fmt_id = null,
     };
     var next_table: usize = 0;
@@ -14125,8 +14125,8 @@ fn scanStylesPart(xml: []const u8) Error!StylesLayout {
         // beside it (in-house r7 A-SCN-701).
         const local = if (std.mem.lastIndexOfScalar(u8, el.name, ':')) |c| el.name[c + 1 ..] else el.name;
         if (local.len != el.name.len) {
-            inline for (@typeInfo(StylesTable).@"enum".fields[0..StylesTable.owned_count]) |f| {
-                const t: StylesTable = @enumFromInt(f.value);
+            inline for (@typeInfo(StylesTable).@"enum".field_values[0..StylesTable.owned_count]) |f| {
+                const t: StylesTable = @fromBackingInt(@intCast(f));
                 if (std.mem.eql(u8, local, t.tag())) return error.MalformedStylesXml;
             }
         }
@@ -14136,9 +14136,9 @@ fn scanStylesPart(xml: []const u8) Error!StylesLayout {
         // A-SCN-1001).
         if (isMcElement(local)) return error.MalformedStylesXml;
         var known: ?usize = null;
-        inline for (@typeInfo(StylesTable).@"enum".fields) |f| {
-            const t: StylesTable = @enumFromInt(f.value);
-            if (std.mem.eql(u8, el.name, t.tag())) known = f.value;
+        inline for (@typeInfo(StylesTable).@"enum".field_values) |f_value| {
+            const t: StylesTable = @fromBackingInt(@intCast(f_value));
+            if (std.mem.eql(u8, el.name, t.tag())) known = f_value;
         }
         if (known) |k| {
             if (k < next_table) return error.MalformedStylesXml;
@@ -14149,7 +14149,7 @@ fn scanStylesPart(xml: []const u8) Error!StylesLayout {
             if (workbook_xml_mod.getAttr(xml[el.open.attrs_start..el.open.attrs_end], "xmlns")) |ns| {
                 if (!isRootNamespace(ns, root_ns)) return error.MalformedStylesXml;
             }
-            const t: StylesTable = @enumFromInt(k);
+            const t: StylesTable = @fromBackingInt(@intCast(k));
             var b: StylesTableBlock = .{ .open = el.open, .close_lt = null, .end = end, .children = 0 };
             if (!el.open.self_closing) {
                 // An `<xf>` naming a custom id the `<numFmts>` table
@@ -14297,8 +14297,8 @@ fn spliceStylesFragments(
     try out.ensureTotalCapacity(a, xml.len + 1024);
     var cursor: usize = 0;
 
-    inline for (@typeInfo(StylesTable).@"enum".fields[0..StylesTable.owned_count]) |f| {
-        const t: StylesTable = @enumFromInt(f.value);
+    inline for (@typeInfo(StylesTable).@"enum".field_values[0..StylesTable.owned_count]) |f| {
+        const t: StylesTable = @fromBackingInt(@intCast(f));
         const add: []const u8 = switch (t) {
             .num_fmts => frags.num_fmts.items,
             .fonts => frags.fonts.items,
@@ -23941,7 +23941,7 @@ test "fuzz: appendCellXmlForAppendUsingPlan never crashes on attacker-shaped cel
             "\x04\x01ctrl", // .string with control byte
             "\x04\x09tab", // .string with tab — XML-safe
             "\x04\xc0\x80", // .string with overlong UTF-8
-            "\x04" ++ ([_]u8{'A'} ** 256), // .string long text
+            "\x04" ++ (@as([256]u8, @splat('A'))), // .string long text
         },
     });
 }
@@ -23978,13 +23978,13 @@ test "fuzz: appendXmlUpdateDimensionBR never crashes on mutated ref body" {
             "A1::Z10", // double colon
             "AAAA1:ZZZZZZ99999", // letter-overflow
             "A0:Z0", // zero rows
-            "A1:Z" ++ "9" ** 12, // overflow row digits
+            "A1:Z" ++ &@as([12]u8, @splat('9')), // overflow row digits
             ":", // bare colon
             "A1:", // missing BR
             ":Z10", // missing TL
             "Z\"A1:Z10", // injection attempt
             "A1:Z10\" />\"<dimension ref=\"X1:Y9", // double dimension
-            "A1:" ++ "Z" ** 64, // long letter sequence
+            "A1:" ++ &@as([64]u8, @splat('Z')), // long letter sequence
             "AABCDEF1:XYZ9876",
             "$A$1:$Z$10",
             "Sheet!A1:Z10",
@@ -24130,7 +24130,7 @@ test "fuzz: emitWithAppendsUsingPlan end-to-end on adversarial sheetData payload
             "<row r=\"5\"><c><v></v></c></row>", // <c> with no r=
             "<row><c/></row>", // explicit-row-less form
             // 5k bytes of pseudo-row data — exercise large-input path
-            "<row r=\"100\">" ++ ([_]u8{ '<', 'c', '/', '>' } ** 1000) ++ "</row>",
+            "<row r=\"100\">" ++ (&@as([1000 * "<c/>".len]u8, @bitCast(@as([1000]["<c/>".len]u8, @splat("<c/>".*))))) ++ "</row>",
             "<col r=\"1\"/><c/><row/>", // mixed
             "\x00\x00\x00\x00", // NUL-only
             "<row r=\"1\"><c r=\"&lt;&gt;\"><v>1</v></c></row>", // entity refs
@@ -25081,7 +25081,7 @@ fn buildSynthVec(
     std.mem.writeInt(u32, hdr_bytes[4..8], embedding_part.WIRE_VERSION, .little);
     std.mem.writeInt(u32, hdr_bytes[8..12], dim, .little);
     std.mem.writeInt(u32, hdr_bytes[12..16], count, .little);
-    hdr_bytes[16] = @intFromEnum(dtype);
+    hdr_bytes[16] = @backingInt(dtype);
     try buf.appendSlice(a, &hdr_bytes);
     const body_bytes: usize = @as(usize, count) * dtype.recordBytes(dim);
     try buf.appendNTimes(a, 0, body_bytes);
@@ -25578,7 +25578,7 @@ test "Workbook.setEmbeddings: a saved chunk spelled only as a character referenc
         // `&#` clause is the only reason the strip walks at all (the
         // third-generation pin spells it in a user's name and a decoy,
         // so it could not tell — in-house r5 S3C-TEST-503).
-        try std.testing.expect(std.ascii.indexOfIgnoreCase(spelled, recovery_record.NAME_PREFIX) == null);
+        try std.testing.expect(std.ascii.findIgnoreCase(spelled, recovery_record.NAME_PREFIX) == null);
         try wb.store.replacePart("xl/workbook.xml", spelled);
         try wb.setEmbeddings("m2", 2, .f32, &.{input});
         try wb.save(io, tmp_path);
@@ -25852,7 +25852,7 @@ test "Workbook.setEmbeddings: a recovery record past its chunk ceiling refuses b
     try std.testing.expect((try wb.store.part("xl/zlsxEmbeddings/c119/hashes.bin")) == null);
     try std.testing.expectEqual(@as(usize, 0), wb.workbook_xml_plan.defined_names.items.len);
     // A ~3 KB model name alone is past it too.
-    const long_model = [_]u8{'m'} ** 3300;
+    const long_model = @as([3300]u8, @splat('m'));
     try std.testing.expectError(error.EmbeddingExceedsArchiveLimit, wb.setEmbeddings(&long_model, 1, .f32, inputs[0..1]));
     try std.testing.expect((try wb.store.part(embedding_part.INDEX_PART_NAME)) == null);
     // Forty land — the ceiling is on the record, not on a part.
@@ -31024,7 +31024,7 @@ test "S7b-5: the stagings that stand over a writer → reader chain, a cycle, a 
     }
     // A(0) → B(2) → C(1): C is visited before B; A and C stand, B falls.
     {
-        var edges = [_]bool{false} ** 9;
+        var edges = @as([9]bool, @splat(false));
         edges[0 * 3 + 2] = true;
         edges[2 * 3 + 1] = true;
         const kept = try Workbook.peelStagings(arena, &edges, &.{ true, true, true }, 3);
@@ -31047,7 +31047,7 @@ test "S7b-5: the stagings that stand over a writer → reader chain, a cycle, a 
     // A ↔ B with A → C: the cycle falls, its reader stands once the
     // cycle's writes are withdrawn (Codex #206 r23 REL-2303).
     {
-        var edges = [_]bool{false} ** 9;
+        var edges = @as([9]bool, @splat(false));
         edges[0 * 3 + 1] = true;
         edges[1 * 3 + 0] = true;
         edges[0 * 3 + 2] = true;
@@ -31056,7 +31056,7 @@ test "S7b-5: the stagings that stand over a writer → reader chain, a cycle, a 
     }
     // A ↔ B: a cycle, both fall; C beside it stands.
     {
-        var edges = [_]bool{false} ** 9;
+        var edges = @as([9]bool, @splat(false));
         edges[0 * 3 + 1] = true;
         edges[1 * 3 + 0] = true;
         const kept = try Workbook.peelStagings(arena, &edges, &.{ true, true, true }, 3);
@@ -31064,7 +31064,7 @@ test "S7b-5: the stagings that stand over a writer → reader chain, a cycle, a 
     }
     // A → B where B is no candidate: A stands (B is marked by the caller).
     {
-        var edges = [_]bool{false} ** 4;
+        var edges = @as([4]bool, @splat(false));
         edges[0 * 2 + 1] = true;
         const kept = try Workbook.peelStagings(arena, &edges, &.{ true, false }, 2);
         try std.testing.expectEqualSlices(bool, &.{ true, false }, kept);
@@ -31724,7 +31724,7 @@ test "Workbook chart sweep: a chart namespace bound under a prefix the walk does
     // (in-house CF-REL-301). Both parts are well-formed XML Excel
     // would open; the walk cannot spell their needles, and walking
     // them under the canonical `c` would move nothing.
-    inline for (.{ "p" ** 101, "p" ** 4200 }, .{ "overlong", "overlong4k" }) |over, tag| {
+    inline for (.{ &@as([101]u8, @splat('p')), &@as([4200]u8, @splat('p')) }, .{ "overlong", "overlong4k" }) |over, tag| {
         var buf: [256]u8 = undefined;
         const path = try writeChartFixture(io, &buf, tag);
         defer std.Io.Dir.cwd().deleteFile(io, path) catch {};
@@ -31748,7 +31748,7 @@ test "Workbook chart sweep: a chart namespace bound under a prefix the walk does
     var buf2: [256]u8 = undefined;
     const path2 = try writeChartFixture(io, &buf2, "decoy");
     defer std.Io.Dir.cwd().deleteFile(io, path2) catch {};
-    try chart_fixture.patchPart(a, io, path2, chart_part, "<c:chartSpace", "<!-- xmlns:" ++ ("p" ** 101) ++ "=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" --><c:chartSpace");
+    try chart_fixture.patchPart(a, io, path2, chart_part, "<c:chartSpace", "<!-- xmlns:" ++ (&@as([101]u8, @splat('p'))) ++ "=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" --><c:chartSpace");
     var wb2 = try Workbook.open(a, io, path2);
     defer wb2.deinit();
     try wb2.renameSheet(0, "Facts");
@@ -31882,7 +31882,7 @@ test "Workbook drawing sweep: a spreadsheetDrawing binding the anchor walk canno
     // refuses whole — nothing installed, nothing torn — while a sheet
     // rename, which runs no drawing sweep, is admitted.
     {
-        try writeOpenpyxlDrawingWithBinding(a, io, path, "p" ** 101);
+        try writeOpenpyxlDrawingWithBinding(a, io, path, &@as([101]u8, @splat('p')));
         var wb = try Workbook.open(a, io, path);
         defer wb.deinit();
         const sheet_before = try dupePart(&wb, "xl/worksheets/sheet1.xml");
@@ -31909,7 +31909,7 @@ test "Workbook drawing sweep: a spreadsheetDrawing binding the anchor walk canno
     // 100 bytes: the limit itself is followed — the read lists the
     // chart and the edit shifts its anchor.
     {
-        try writeOpenpyxlDrawingWithBinding(a, io, path, "p" ** 100);
+        try writeOpenpyxlDrawingWithBinding(a, io, path, &@as([100]u8, @splat('p')));
         var wb = try Workbook.open(a, io, path);
         defer wb.deinit();
         try wb.insertRow(0, 1);
@@ -32350,7 +32350,7 @@ test "S3c slice 3 r1: a set of 33 coverages prunes through the view's own relati
         var ids: [count][8]u8 = undefined;
         var ranges: [count][8]u8 = undefined;
         var inputs: [count]EmbeddingCoverageInput = undefined;
-        const vec_body = [_]u8{7} ** (4 + 2);
+        const vec_body = @as([(4 + 2)]u8, @splat(7));
         const tomb = [_]u64{embedding_part.TOMBSTONE_HASH};
         for (0..count) |i| {
             const id = try std.fmt.bufPrint(&ids[i], "c{d}", .{i});
@@ -33950,7 +33950,7 @@ test "S3d slice 1 r3: the styles part is the workbook relationship's target — 
         // A target longer than any fixed buffer, entity-spelled, is
         // decoded as the store decodes it: the relationship IS the
         // part's, nothing added (r16 A-REL-1602).
-        const long_dir = "d" ** 600;
+        const long_dir = &@as([600]u8, @splat('d'));
         const long_rel = "<Relationships><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"" ++ long_dir ++ "/sty&#38;les.xml\"/></Relationships>";
         const long_same = try injectWorkbookRelationship(a, &rs.store, long_rel, styles_rel_type, "styles.xml");
         defer a.free(long_same);

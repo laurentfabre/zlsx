@@ -1,0 +1,12 @@
+{"binary": "standalone-60b9fdc9", "case": "frictionless_2sheets", "rows": 3, "sha256": "2d243ff48cb42795e4dcace12fbdb8c780aa12734f08336b48c8b1825736b055", "runs": 3, "median_ms": 2.99, "median_peak_mib": 2.36, "index": 0}
+{"binary": "zlsx", "case": "frictionless_2sheets", "rows": 3, "sha256": "2d243ff48cb42795e4dcace12fbdb8c780aa12734f08336b48c8b1825736b055", "runs": 3, "median_ms": 3.26, "median_peak_mib": 2.81, "index": 1}
+{"binary": "zlsx", "case": "frictionless_2sheets", "rows": 3, "sha256": "2d243ff48cb42795e4dcace12fbdb8c780aa12734f08336b48c8b1825736b055", "runs": 3, "median_ms": 3.49, "median_peak_mib": 2.94, "index": 2}
+{"binary": "standalone-60b9fdc9", "case": "openxlsx_loadExample", "rows": 51, "sha256": "fc06866e0362fd7c868ea3a26bace808b3400f0df1d738da552e160adaaf0324", "runs": 3, "median_ms": 3.65, "median_peak_mib": 2.73, "index": 0}
+{"binary": "zlsx", "case": "openxlsx_loadExample", "rows": 51, "sha256": "fc06866e0362fd7c868ea3a26bace808b3400f0df1d738da552e160adaaf0324", "runs": 3, "median_ms": 3.81, "median_peak_mib": 3.14, "index": 1}
+{"binary": "zlsx", "case": "openxlsx_loadExample", "rows": 51, "sha256": "fc06866e0362fd7c868ea3a26bace808b3400f0df1d738da552e160adaaf0324", "runs": 3, "median_ms": 3.85, "median_peak_mib": 3.31, "index": 2}
+{"binary": "standalone-60b9fdc9", "case": "ecdc_covid", "rows": 49153, "sha256": "b90f1d6b5bbd57d1f3c05829acc578f5208104f2d190685ddd87dc21f9094575", "runs": 3, "median_ms": 170.62, "median_peak_mib": 22.56, "index": 0}
+{"binary": "zlsx", "case": "ecdc_covid", "rows": 49153, "sha256": "b90f1d6b5bbd57d1f3c05829acc578f5208104f2d190685ddd87dc21f9094575", "runs": 3, "median_ms": 149.67, "median_peak_mib": 23.02, "index": 1}
+{"binary": "zlsx", "case": "ecdc_covid", "rows": 49153, "sha256": "b90f1d6b5bbd57d1f3c05829acc578f5208104f2d190685ddd87dc21f9094575", "runs": 3, "median_ms": 136.5, "median_peak_mib": 23.16, "index": 2}
+{"binary": "standalone-60b9fdc9", "case": "wdi_excel", "rows": 401395, "sha256": "3e971d8cb697b98d33ebcd2b1b9c3f93b4d8ca962e65aef9ebb18bc4ababdb81", "runs": 3, "median_ms": 3726.36, "median_peak_mib": 385.5, "index": 0}
+{"binary": "zlsx", "case": "wdi_excel", "rows": 401395, "sha256": "3e971d8cb697b98d33ebcd2b1b9c3f93b4d8ca962e65aef9ebb18bc4ababdb81", "runs": 3, "median_ms": 3271.84, "median_peak_mib": 386.0, "index": 1}
+{"binary": "zlsx", "case": "wdi_excel", "rows": 401395, "sha256": "3e971d8cb697b98d33ebcd2b1b9c3f93b4d8ca962e65aef9ebb18bc4ababdb81", "runs": 3, "median_ms": 2910.91, "median_peak_mib": 386.14, "index": 2}

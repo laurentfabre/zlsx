@@ -6032,7 +6032,7 @@ test "unresolved: the provenance says why, and which sheets the spelling still p
     // A sheet name longer than any fixed buffer is still looked up
     // (Codex r4 F3): the workbook accepts it, so must the walk.
     {
-        const long = "L" ** 300;
+        const long = &@as([300]u8, @splat('L'));
         try fixture.write(testing.allocator, io, path, .defined_name);
         try patchPart(io, path, "xl/workbook.xml", "<sheet name=\"Data\"", "<sheet name=\"" ++ long ++ "\"");
         try patchPart(io, path, "xl/workbook.xml", "Data!$A$1:$C$4", "OFFSET('" ++ long ++ "'!$A$1,0,0,1,1)");

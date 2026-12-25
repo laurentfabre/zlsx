@@ -20,10 +20,10 @@ cd "$(git rev-parse --show-toplevel)"
 WORK="${1:-/tmp/zlsx-emb4}"
 mkdir -p "$WORK/bin"
 FIXTURE="$WORK/zlsx-emb4.xlsx"
-# zlsx pins Zig 0.16.0 (see .github/workflows/ci.yml). Prefer the pinned local
+# zlsx pins Zig 0.17.1 (see .github/workflows/ci.yml). Prefer the pinned local
 # binary over whatever `zig` happens to be on PATH — the emb-4 helpers use
 # 0.16's `std.process.Init` entry point and will not compile under 0.15.x.
-ZIG_PIN=0.16.0
+ZIG_PIN=0.17.1
 if [[ -z "${ZIG:-}" ]]; then
   if [[ -x "$HOME/.zvm/$ZIG_PIN/zig" ]]; then ZIG="$HOME/.zvm/$ZIG_PIN/zig"; else ZIG="$(command -v zig)"; fi
 fi

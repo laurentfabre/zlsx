@@ -919,7 +919,7 @@ fn refusalCell(buf: *[refusal_cell_buf_len]u8, wb: *zlsx_pkg.Workbook, at: ?engi
         .cell, .spill_tail => |c| c,
         else => return null,
     };
-    const sheet_idx = @intFromEnum(cell.sheet);
+    const sheet_idx = @backingInt(cell.sheet);
     if (sheet_idx >= wb.workbook.sheets.len) return null;
     // M0's one formatter — the import gate exists precisely so this
     // file does not grow the tree's seventh base-26 formatter.

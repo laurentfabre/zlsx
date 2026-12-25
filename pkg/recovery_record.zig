@@ -663,7 +663,7 @@ test "chunking splits and rejoins losslessly" {
     const a = testing.allocator;
     var in = sampleInput();
     // Force multiple chunks.
-    in.model = "m" ** 300;
+    in.model = &@as([300]u8, @splat('m'));
     const enc = try encode(a, in);
     defer a.free(enc);
 

@@ -720,7 +720,7 @@ const Published = struct {
             .err => |e| switch (e) {
                 .known => |k| {
                     self.tag = .err_known;
-                    self.word = @intFromEnum(k);
+                    self.word = @backingInt(k);
                 },
                 .rich => |t| {
                     assert(t.len <= std.math.maxInt(u32));
@@ -738,7 +738,7 @@ const Published = struct {
             .number => .{ .number = @bitCast(self.word) },
             .text => .{ .text = self.bytes() },
             .boolean => .{ .boolean = self.word != 0 },
-            .err_known => .{ .err = .{ .known = @enumFromInt(self.word) } },
+            .err_known => .{ .err = .{ .known = @fromBackingInt(@intCast(self.word)) } },
             .err_rich => .{ .err = .{ .rich = self.bytes() } },
             .blank => .blank,
         };
@@ -758,8 +758,8 @@ const Published = struct {
 /// of sheet index — more parts than any archive that opens can hold.
 /// The asserts keep the packing honest against either bound moving.
 fn cellKey(cell: engine.env.CellRef) u64 {
-    const row: u64 = @intFromEnum(cell.row);
-    const col: u64 = @intFromEnum(cell.col);
+    const row: u64 = @backingInt(cell.row);
+    const col: u64 = @backingInt(cell.col);
     const sheet: u64 = cell.sheet.toInt();
     assert(row < (1 << 21));
     assert(col < (1 << 14));
@@ -2021,7 +2021,7 @@ test "ordering: a post-rename dir-fsync failure is a warning on a committed save
 
     // Success, with the dormant slot flipped.
     try testing.expect(report.durability.warning);
-    try testing.expectEqual(@as(i32, @intFromEnum(std.posix.E.IO)), report.durability.err_code);
+    try testing.expectEqual(@as(i32, @backingInt(std.posix.E.IO)), report.durability.err_code);
     // And the swap already applied — that is the ordering claim.
     try testing.expectEqual(@as(usize, 1), wb.retained.items.len);
     try testing.expectEqualStrings("2", try cellCache(try wb.sheet(0), "B1"));

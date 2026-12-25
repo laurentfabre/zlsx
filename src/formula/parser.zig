@@ -3131,8 +3131,8 @@ test "refusals: every tokenizer refusal maps onto a §10 plane-2 error" {
 test "refusals: the tokenizer→parser reason map is total" {
     // Exhaustive over `tokenizer.Refusal.Reason` — a new tokenizer
     // refusal cannot land without a plane-2 decision here.
-    inline for (@typeInfo(tokenizer.Refusal.Reason).@"enum".fields) |f| {
-        const tok_reason: tokenizer.Refusal.Reason = @enumFromInt(f.value);
+    inline for (@typeInfo(tokenizer.Refusal.Reason).@"enum".field_values) |f_value| {
+        const tok_reason: tokenizer.Refusal.Reason = @fromBackingInt(@intCast(f_value));
         const reason = reasonFromTokenizer(tok_reason);
         // Every mapped reason must itself be classified in §10.
         const plane = (Refusal{ .reason = reason, .offset = 0, .len = 0 }).planeTwo();
@@ -3145,12 +3145,12 @@ test "refusals: the tokenizer→parser reason map is total" {
 }
 
 test "plane 2: M2 raises exactly its documented subset" {
-    var seen = std.EnumSet(PlaneTwo).initEmpty();
-    inline for (@typeInfo(Reason).@"enum".fields) |f| {
-        const reason: Reason = @enumFromInt(f.value);
+    var seen = std.EnumSet(PlaneTwo).empty;
+    inline for (@typeInfo(Reason).@"enum".field_values) |f_value| {
+        const reason: Reason = @fromBackingInt(@intCast(f_value));
         seen.insert((Refusal{ .reason = reason, .offset = 0, .len = 0 }).planeTwo());
     }
-    var expected = std.EnumSet(PlaneTwo).initEmpty();
+    var expected = std.EnumSet(PlaneTwo).empty;
     for (raisable_at_m2) |p| expected.insert(p);
     try testing.expect(seen.eql(expected));
 }

@@ -2,13 +2,13 @@
 
 Guide for LLM coding agents (Claude Code, Codex, Cursor) working on this repository. Dense on purpose: every rule below has caused a bug or burned an afternoon at least once.
 
-> **Toolchain.** This project targets **Zig 0.16.0 only**. Verify with `zig version` before doing anything else — Zig's stdlib churns hard between minor releases, and 0.16 is a large break from 0.15: I/O is no longer ambient (`std.fs` moved under `std.Io` and every call takes an `io`), `std.time` lost all its functions, and `main` now receives a `std.process.Init`. See the stale-API guard below before writing any stdlib call. If `zig version` doesn't print `0.16.0`, fix the PATH before debugging anything else.
+> **Toolchain.** This project targets **Zig 0.17.1 only**. Verify with `zig version` before doing anything else — Zig's stdlib churns hard between minor releases, and 0.16 is a large break from 0.15: I/O is no longer ambient (`std.fs` moved under `std.Io` and every call takes an `io`), `std.time` lost all its functions, and `main` now receives a `std.process.Init`. See the stale-API guard below before writing any stdlib call. If `zig version` doesn't print `0.17.1`, fix the PATH before debugging anything else.
 
 ---
 
 ## What this project is
 
-zlsx is a fast, mostly-read `.xlsx` library written in Zig 0.16.0. It ships:
+zlsx is a fast, mostly-read `.xlsx` library written in Zig 0.17.1. It ships:
 
 - **`zlsx`** — Zig module (reader + writer) for direct consumption from Zig.
 - **`zlsx_pkg`** — package-layer module (PartStore, image/chart anchors) usable without the full reader/writer surface.
@@ -295,7 +295,7 @@ file after the opening call returns.
 | `std.heap.GeneralPurposeAllocator` | `std.heap.DebugAllocator`, or take `init.gpa` |
 | `std.ArrayListUnmanaged(T) = .{}` / `T{}` | `= .empty` |
 | `fn (context, input: []const u8)` fuzz target | `fn (context, smith: *std.testing.Smith)`; draw bytes with `smith.slice(&buf)` |
-| POSIX signal handler typed `fn (i32)` | Derive it: `@typeInfo(@typeInfo(std.posix.Sigaction.handler_fn).pointer.child).@"fn".params[0].type.?` — 0.16 types it per platform |
+| POSIX signal handler typed `fn (i32)` | Derive it: `@typeInfo(@typeInfo(std.posix.Sigaction.handler_fn).pointer.child).@"fn".param_types[0].?` — 0.16 types it per platform |
 | `std.io.getStdOut().writer()` | `std.Io.File.stdout().writer(io, &buf)` |
 | `std.fmt.format("{}", .{x})` on a custom-`format` type | `{f}` is now required |
 | `BoundedArray`, `LinearFifo` | `ArrayListUnmanaged` over a stack/static buffer |
@@ -310,8 +310,8 @@ file after the opening call returns.
 
 ### Wrong zig binary
 **Symptom**: cryptic stdlib errors, missing functions, signature mismatches that don't match what this guide describes.
-**Cause**: shell PATH selects a different Zig than 0.16.0.
-**Fix**: `zig version`. If it isn't `0.16.0`, fix the PATH before debugging anything else.
+**Cause**: shell PATH selects a different Zig than 0.17.1.
+**Fix**: `zig version`. If it isn't `0.17.1`, fix the PATH before debugging anything else.
 
 ### Build cache lying
 `rm -rf .zig-cache zig-out` clears the per-project cache. Only do this when build behavior diverges from `build.zig` reality — not as a reflex.
@@ -363,7 +363,7 @@ Installed as a `commit-msg` hook (run `scripts/install-hooks.sh` once after clon
 
 ## Process when making changes
 
-1. **Confirm the toolchain**: `zig version` should print `0.16.0`. If not, fix that before anything else.
+1. **Confirm the toolchain**: `zig version` should print `0.17.1`. If not, fix that before anything else.
 2. **Read the roadmap**: `docs/ROADMAP.md` and any live per-phase plan in `docs/plans/`.
 3. **Write the test first**: add a `test "<name>"` block, watch it fail with `zig build test`, then implement.
 4. **Verify the file is in the test graph**: a new file's tests don't run unless the file is `@import`-ed from something already wired in `build.zig`.
@@ -391,7 +391,7 @@ ls docs/plans/                            # live phase plans (archive/ = shipped
 
 ## Anti-patterns
 
-- Using a non-0.16.0 zig — every error you see will be confusing.
+- Using a non-0.17.1 zig — every error you see will be confusing.
 - Adding a third-party Zig runtime dependency without authorization. zlsx is stdlib-only.
 - Reordering or inserting fields into a published `extern struct` (breaks the C ABI).
 - Updating `src/c_abi.zig` without updating `include/zlsx.h` and `bindings/python/zlsx/_ffi.py` in the same change.

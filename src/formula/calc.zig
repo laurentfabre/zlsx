@@ -1874,8 +1874,8 @@ test "inventory: `ca` is a dirty hint and `aca` is granularity" {
 }
 
 test "inventory: every reason has a plane, and the planes are the right ones" {
-    inline for (@typeInfo(Refusal.Reason).@"enum".fields) |fld| {
-        const r: Refusal = .{ .reason = @enumFromInt(fld.value) };
+    inline for (@typeInfo(Refusal.Reason).@"enum".field_values) |fld_value| {
+        const r: Refusal = .{ .reason = @fromBackingInt(@intCast(fld_value)) };
         _ = r.planeTwo();
     }
     try testing.expectEqual(

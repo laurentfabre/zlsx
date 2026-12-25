@@ -153,8 +153,8 @@ pub const Key = union(Kind) {
     /// smallest ready component under this comparison, which makes the
     /// emitted order canonical — not merely reproducible.
     pub fn order(a: Key, b: Key) std.math.Order {
-        const ka = @intFromEnum(a.kind());
-        const kb = @intFromEnum(b.kind());
+        const ka = @backingInt(a.kind());
+        const kb = @backingInt(b.kind());
         if (ka != kb) return std.math.order(ka, kb);
         return switch (a) {
             .cell => |x| orderCell(x, b.cell),
@@ -180,7 +180,7 @@ pub const Key = union(Kind) {
                 if (t != .eq) break :blk t;
                 const c = std.mem.order(u8, x.column, y.column);
                 if (c != .eq) break :blk c;
-                break :blk std.math.order(@intFromEnum(x.kind), @intFromEnum(y.kind));
+                break :blk std.math.order(@backingInt(x.kind), @backingInt(y.kind));
             },
         };
     }
@@ -200,7 +200,7 @@ pub const Key = union(Kind) {
     /// collide with one whose table and column split the same bytes at
     /// a different point.
     pub fn hash(self: Key, h: *std.hash.Wyhash) void {
-        h.update(&[_]u8{@intFromEnum(self.kind())});
+        h.update(&[_]u8{@backingInt(self.kind())});
         switch (self) {
             .cell, .spill_tail => |c| hashCell(h, c),
             .range => |r| hashArea(h, r),
@@ -216,7 +216,7 @@ pub const Key = union(Kind) {
             .producer => |x| {
                 hashBytes(h, x.table);
                 hashBytes(h, x.column);
-                h.update(&[_]u8{@intFromEnum(x.kind)});
+                h.update(&[_]u8{@backingInt(x.kind)});
             },
         }
     }
@@ -998,7 +998,7 @@ pub const DynamicRef = struct {
 
     pub fn hash(self: DynamicRef, h: *std.hash.Wyhash) void {
         self.owner.hash(h);
-        h.update(&[_]u8{@intFromEnum(std.meta.activeTag(self.target))});
+        h.update(&[_]u8{@backingInt(std.meta.activeTag(self.target))});
         switch (self.target) {
             .cell => |c| hashCell(h, c),
             .area => |r| hashArea(h, r),

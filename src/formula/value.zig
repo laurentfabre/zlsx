@@ -192,8 +192,8 @@ pub const KnownError = enum {
     }
 
     pub fn fromSpelling(text: []const u8) ?KnownError {
-        inline for (@typeInfo(KnownError).@"enum".fields) |f| {
-            const k: KnownError = @enumFromInt(f.value);
+        inline for (@typeInfo(KnownError).@"enum".field_values) |f_value| {
+            const k: KnownError = @fromBackingInt(@intCast(f_value));
             if (std.mem.eql(u8, k.spelling(), text)) return k;
         }
         return null;
@@ -1185,8 +1185,8 @@ test "ScalarValue: number equality is bitwise, so -0 and +0 are distinguishable"
 }
 
 test "errors: the frozen ten round-trip through their spellings" {
-    inline for (@typeInfo(KnownError).@"enum".fields) |f| {
-        const k: KnownError = @enumFromInt(f.value);
+    inline for (@typeInfo(KnownError).@"enum".field_values) |f_value| {
+        const k: KnownError = @fromBackingInt(@intCast(f_value));
         try testing.expectEqual(k, KnownError.fromSpelling(k.spelling()).?);
     }
     try testing.expect(KnownError.fromSpelling("#BLOCKED!") == null);
@@ -1321,8 +1321,8 @@ test "parseDecimal: N1a rounds on ingress under .excel, N1b never does" {
     const full = try std.fmt.parseFloat(f64, text);
 
     // `.ieee` keeps every digit, on every ingress.
-    inline for (@typeInfo(Ingress).@"enum".fields) |f| {
-        const ing: Ingress = @enumFromInt(f.value);
+    inline for (@typeInfo(Ingress).@"enum".field_values) |f_value| {
+        const ing: Ingress = @fromBackingInt(@intCast(f_value));
         try testing.expectEqual(bits(full), bits(try parseDecimal(.ieee, ing, text)));
     }
 
@@ -1347,8 +1347,8 @@ test "parseDecimal: the paired all-ingress fixture in both modes" {
     for (texts) |text| {
         inline for ([_]Fidelity{ .excel, .ieee }) |fid| {
             var seen: ?u64 = null;
-            inline for (@typeInfo(Ingress).@"enum".fields) |f| {
-                const ing: Ingress = @enumFromInt(f.value);
+            inline for (@typeInfo(Ingress).@"enum".field_values) |f_value| {
+                const ing: Ingress = @fromBackingInt(@intCast(f_value));
                 const v = try parseDecimal(fid, ing, text);
                 try testing.expect(std.math.isFinite(v));
                 // Every ingress but `.cache_import` shares one answer.
@@ -1485,8 +1485,8 @@ test "collation_v1: cross-type ranking is number < text < logical" {
     try testing.expectEqual(CrossTypeRank.number, crossTypeRank(ScalarValue.fromNumber(1)).?);
     try testing.expectEqual(CrossTypeRank.text, crossTypeRank(.{ .text = "a" }).?);
     try testing.expectEqual(CrossTypeRank.logical, crossTypeRank(.{ .boolean = true }).?);
-    try testing.expect(@intFromEnum(CrossTypeRank.number) < @intFromEnum(CrossTypeRank.text));
-    try testing.expect(@intFromEnum(CrossTypeRank.text) < @intFromEnum(CrossTypeRank.logical));
+    try testing.expect(@backingInt(CrossTypeRank.number) < @backingInt(CrossTypeRank.text));
+    try testing.expect(@backingInt(CrossTypeRank.text) < @backingInt(CrossTypeRank.logical));
     // Blank adopts the other operand's type; errors propagate. Neither
     // has a rank of its own.
     try testing.expect(crossTypeRank(.blank) == null);
@@ -1512,7 +1512,7 @@ test "§5.3b: the shape table, every row under both dialects" {
         try testing.expectEqual(r.legacy, shapeRule(r.ctx, .legacy));
     }
     // The table covers every context exactly once.
-    try testing.expectEqual(@typeInfo(ShapeContext).@"enum".fields.len, rows.len);
+    try testing.expectEqual(std.meta.fieldNames(ShapeContext).len, rows.len);
 }
 
 test "§5.3b: an array in scalar context reduces top-left, a reference intersects" {
@@ -1607,8 +1607,8 @@ test "§5.3b: every cell of the 7×8 scalar coercion matrix" {
         .{ .p = .error_value, .c = .sort_element, .d = .pinned_position },
     };
 
-    const provenances = @typeInfo(Provenance).@"enum".fields.len;
-    const contexts = @typeInfo(CoercionContext).@"enum".fields.len;
+    const provenances = std.meta.fieldNames(Provenance).len;
+    const contexts = std.meta.fieldNames(CoercionContext).len;
     try testing.expectEqual(provenances * contexts, cells.len);
 
     // Every cell asserted, and every (provenance, context) pair covered
@@ -1692,7 +1692,7 @@ test "§5.3c: propagation classes are per function, never family-wide" {
     // The classes exist so COUNT and COUNTA can disagree inside one
     // family — COUNT ignores errors in ranges, COUNTA counts them.
     try testing.expect(PropagationClass.propagate != PropagationClass.per_function_provenance);
-    try testing.expectEqual(@as(usize, 4), @typeInfo(PropagationClass).@"enum".fields.len);
+    try testing.expectEqual(@as(usize, 4), std.meta.fieldNames(PropagationClass).len);
 }
 
 // ─── the "Divergence ×2" gate (§5.4) ─────────────────────────────
@@ -1965,8 +1965,8 @@ fn fuzzValueTarget(_: void, smith: *std.testing.Smith) anyerror!void {
     const input = smith_buf[0..smith.slice(&smith_buf)];
 
     inline for ([_]Fidelity{ .excel, .ieee }) |fid| {
-        inline for (@typeInfo(Ingress).@"enum".fields) |f| {
-            const ing: Ingress = @enumFromInt(f.value);
+        inline for (@typeInfo(Ingress).@"enum".field_values) |f_value| {
+            const ing: Ingress = @fromBackingInt(@intCast(f_value));
             if (parseDecimal(fid, ing, input)) |v| {
                 // A parse that succeeds yields a real number. Infinity
                 // is reachable by overflow and is N4a's business, but
@@ -2038,8 +2038,8 @@ fn fuzzArithmeticTarget(_: void, smith: *std.testing.Smith) anyerror!void {
 test "fuzz: arithmetic never yields a non-finite number in either mode" {
     try std.testing.fuzz({}, fuzzArithmeticTarget, .{
         .corpus = &[_][]const u8{
-            &[_]u8{0} ** 16,
-            &[_]u8{0xFF} ** 16,
+            &@as([16]u8, @splat(0)),
+            &@as([16]u8, @splat(0xFF)),
             &[_]u8{ 0, 0, 0, 0, 0, 0, 0xF0, 0x7F, 0, 0, 0, 0, 0, 0, 0xF0, 0x7F },
         },
     });

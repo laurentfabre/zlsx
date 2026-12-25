@@ -48,7 +48,7 @@ pub const Commit = struct {
 /// catch-all is `EIO`, which is what a caller acts on anyway ("the
 /// filesystem did not confirm the write").
 fn errnoFor(err: std.Io.File.SyncError) i32 {
-    return @intFromEnum(switch (err) {
+    return @backingInt(switch (err) {
         error.InputOutput => std.posix.E.IO,
         error.NoSpaceLeft => std.posix.E.NOSPC,
         error.DiskQuota => std.posix.E.DQUOT,
@@ -439,7 +439,7 @@ test "M5d1: a failed post-commit dir fsync is a warning, not an error" {
     // the caller's view of the outcome) agrees with the file.
     try fx.expectDest(base, "NEW");
     try std.testing.expect(commit.durability_warning);
-    try std.testing.expectEqual(@intFromEnum(std.posix.E.IO), commit.durability_errno);
+    try std.testing.expectEqual(@backingInt(std.posix.E.IO), commit.durability_errno);
 
     // …and the outcome reaches M5b2's dormant slot without allocating:
     // two scalar stores into a struct that already exists.
@@ -453,7 +453,7 @@ test "M5d1: a failed post-commit dir fsync is a warning, not an error" {
     } = .{};
     if (commit.durability_warning) report_slot.warn(commit.durability_errno);
     try std.testing.expect(report_slot.warning);
-    try std.testing.expectEqual(@intFromEnum(std.posix.E.IO), report_slot.err_code);
+    try std.testing.expectEqual(@backingInt(std.posix.E.IO), report_slot.err_code);
 }
 
 test "M5d1: the two SLA exceptions take no poller and cannot fail the commit" {
@@ -473,13 +473,13 @@ test "M5d1: the two SLA exceptions take no poller and cannot fail the commit" {
     // The machine-checkable form of "cannot be polled" is that neither
     // signature has anywhere to put a poller, and that the second cannot
     // return an error at all.
-    const finish_params = @typeInfo(@TypeOf(AtomicFile.finish)).@"fn".params;
+    const finish_params = @typeInfo(@TypeOf(AtomicFile.finish)).@"fn".param_types;
     try std.testing.expectEqual(@as(usize, 1), finish_params.len);
-    try std.testing.expectEqual(*AtomicFile, finish_params[0].type.?);
+    try std.testing.expectEqual(*AtomicFile, finish_params[0].?);
 
     const sync_dir = @typeInfo(@TypeOf(AtomicFile.syncDir)).@"fn";
-    try std.testing.expectEqual(@as(usize, 1), sync_dir.params.len);
-    try std.testing.expectEqual(*AtomicFile, sync_dir.params[0].type.?);
+    try std.testing.expectEqual(@as(usize, 1), sync_dir.param_types.len);
+    try std.testing.expectEqual(*AtomicFile, sync_dir.param_types[0].?);
     // Not an error union: post-commit, failure is a flag on a success.
     try std.testing.expectEqual(Commit, sync_dir.return_type.?);
     try std.testing.expect(@typeInfo(Commit) == .@"struct");

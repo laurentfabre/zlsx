@@ -1823,7 +1823,7 @@ test "renameTableColumn refusals" {
         renameTableColumn(a, rename_sample, "Total", "a\xffb"),
     );
     // Excel caps tableColumn@name at 255 Unicode scalars.
-    const long = "x" ** 256;
+    const long = &@as([256]u8, @splat('x'));
     try testing.expectError(
         error.InvalidTableColumnName,
         renameTableColumn(a, rename_sample, "Total", long),

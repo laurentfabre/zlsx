@@ -255,7 +255,7 @@ fn httpRequest(
     });
     if (aw.written().len > max_response_bytes) return error.ResponseTooLarge;
     return .{
-        .status = @intFromEnum(res.status),
+        .status = @backingInt(res.status),
         .body = try alloc.dupe(u8, aw.written()),
     };
 }

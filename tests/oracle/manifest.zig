@@ -680,7 +680,7 @@ test "hand_spec keeps volatiles: a documented contract is not a draw" {
             .formula = .{ .text = "RAND()", .kind = null, .ref = null, .si = null, .always_calc = true },
         }}),
         .calc = .{},
-        .digest = "0".* ** 64,
+        .digest = @splat('0'),
     };
     defer wb.deinit();
 
@@ -693,7 +693,7 @@ test "hand_spec keeps volatiles: a documented contract is not a draw" {
             .os = "x",
             .locale = "x",
             .extractor_version = "x",
-            .workbook_digest = "0" ** 64,
+            .workbook_digest = &@as([64]u8, @splat('0')),
             .recorded = "x",
         },
     });
@@ -708,7 +708,7 @@ test "hand_spec keeps volatiles: a documented contract is not a draw" {
             .os = "x",
             .locale = "x",
             .extractor_version = "x",
-            .workbook_digest = "0" ** 64,
+            .workbook_digest = &@as([64]u8, @splat('0')),
             .recorded = "x",
         },
     });

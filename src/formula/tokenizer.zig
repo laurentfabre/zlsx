@@ -1190,11 +1190,11 @@ test "error literals — extensible rule boundaries" {
     try expectRoundTrip("#FOO BAR!");
     // Length bound: a body longer than the cap cannot swallow the rest
     // of the expression looking for a terminator.
-    const long = "#" ++ ("A" ** (max_error_literal_bytes + 4)) ++ "!";
+    const long = "#" ++ (&@as([(max_error_literal_bytes + 4)]u8, @splat('A'))) ++ "!";
     try expectKinds(long, &.{ .op_spill, .name, .bang });
     try expectRoundTrip(long);
     // …and one byte inside the cap still matches.
-    const fits = "#" ++ ("A" ** (max_error_literal_bytes - 2)) ++ "!";
+    const fits = "#" ++ (&@as([(max_error_literal_bytes - 2)]u8, @splat('A'))) ++ "!";
     try expectSingle(fits, .error_lit);
 }
 
@@ -1649,27 +1649,27 @@ test "identifier length limit" {
     // 255 code points is Excel's defined-name cap; the limit counts
     // code points, not bytes, so a Cyrillic name of 255 characters
     // (510 bytes) is legal and a 256-character one is not.
-    const ascii_ok = "a" ** max_identifier_codepoints;
+    const ascii_ok = &@as([max_identifier_codepoints]u8, @splat('a'));
     try expectRefusals(ascii_ok, &.{});
     try expectSingle(ascii_ok, .name);
 
-    const ascii_over = "a" ** (max_identifier_codepoints + 1);
+    const ascii_over = &@as([(max_identifier_codepoints + 1)]u8, @splat('a'));
     try expectRefusals(ascii_over, &.{.identifier_too_long});
     try expectSingle(ascii_over, .name); // still one token, still round-trips
 
-    const cyrillic_ok = "Д" ** max_identifier_codepoints;
+    const cyrillic_ok = &@as([max_identifier_codepoints * "Д".len]u8, @bitCast(@as([max_identifier_codepoints]["Д".len]u8, @splat("Д".*))));
     try testing.expectEqual(@as(usize, 2 * max_identifier_codepoints), cyrillic_ok.len);
     try expectRefusals(cyrillic_ok, &.{});
 
-    const cyrillic_over = "Д" ** (max_identifier_codepoints + 1);
+    const cyrillic_over = &@as([(max_identifier_codepoints + 1) * "Д".len]u8, @bitCast(@as([(max_identifier_codepoints + 1)]["Д".len]u8, @splat("Д".*))));
     try expectRefusals(cyrillic_over, &.{.identifier_too_long});
 
     // Astral: 4 bytes per code point, so the byte length is 4× the cap
     // and a byte-counting implementation would have refused at 64.
-    const astral_ok = "\u{1D400}" ** max_identifier_codepoints;
+    const astral_ok = &@as([max_identifier_codepoints * "\u{1D400}".len]u8, @bitCast(@as([max_identifier_codepoints]["\u{1D400}".len]u8, @splat("\u{1D400}".*))));
     try testing.expectEqual(@as(usize, 4 * max_identifier_codepoints), astral_ok.len);
     try expectRefusals(astral_ok, &.{});
-    const astral_over = "\u{1D400}" ** (max_identifier_codepoints + 1);
+    const astral_over = &@as([(max_identifier_codepoints + 1) * "\u{1D400}".len]u8, @bitCast(@as([(max_identifier_codepoints + 1)]["\u{1D400}".len]u8, @splat("\u{1D400}".*))));
     try expectRefusals(astral_over, &.{.identifier_too_long});
 }
 

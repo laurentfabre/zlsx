@@ -3846,7 +3846,7 @@ test "M5d1: an injected post-commit dir fsync failure is a warning on a committe
     const commit = try store.saveControlled(faulty, out_path, .none);
 
     try std.testing.expect(commit.durability_warning);
-    try std.testing.expectEqual(@intFromEnum(std.posix.E.IO), commit.durability_errno);
+    try std.testing.expectEqual(@backingInt(std.posix.E.IO), commit.durability_errno);
     // Success, not an error — and the file it committed opens.
     var reopened = try PartStore.open(std.testing.allocator, io, out_path);
     defer reopened.deinit();
@@ -5122,7 +5122,7 @@ test "PartStore: buffer-backed and file-backed stores take the same path" {
         // Two variants, both exercised below. A third would make this
         // test's claim to cover "both paths" false, so break the build
         // rather than quietly under-test.
-        std.debug.assert(@typeInfo(SourceBacking.Source).@"union".fields.len == 2);
+        std.debug.assert(std.meta.fieldNames(SourceBacking.Source).len == 2);
     }
 
     var threaded: std.Io.Threaded = .init(std.testing.allocator, .{});
