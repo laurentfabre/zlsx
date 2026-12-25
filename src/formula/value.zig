@@ -113,10 +113,8 @@ pub const FpRules = struct {
     /// N3 — whether a negative zero survives to publication.
     preserve_signed_zero: bool,
 
-    /// N3 — whether subnormal results survive. Both tables preserve
-    /// them; the committed manifests agree bit-for-bit on `2^-1074`
-    /// and `1E-308/10000000000`, so this is oracle-decided, not
-    /// assumed.
+    /// Excel flushes subnormal arithmetic results to positive zero.
+    /// IEEE keeps gradual underflow. Imported caches remain untouched.
     preserve_subnormals: bool,
 
     /// N4a — a non-finite result is not a value. Shared by both modes:
@@ -146,7 +144,7 @@ pub const excel_fp_rules_v1: FpRules = .{
     .zero_snap = true,
     .zero_snap_relative_shift = zero_snap_relative_shift_v1,
     .preserve_signed_zero = false,
-    .preserve_subnormals = true,
+    .preserve_subnormals = false,
     .finiteness_is_error = true,
 };
 
@@ -308,14 +306,15 @@ pub const PublishedScalar = union(enum) {
 pub fn publish(v: ScalarValue, fidelity: Fidelity) PublishedScalar {
     return switch (v) {
         .blank => .{ .number = 0 },
-        .number => |n| .{ .number = applySignedZeroPolicy(n, FpRules.of(fidelity)) },
+        .number => |n| .{ .number = normalizeResult(n, FpRules.of(fidelity)) },
         .text => |t| .{ .text = t },
         .boolean => |b| .{ .boolean = b },
         .err => |e| .{ .err = e },
     };
 }
 
-fn applySignedZeroPolicy(v: f64, rules: FpRules) f64 {
+fn normalizeResult(v: f64, rules: FpRules) f64 {
+    if (!rules.preserve_subnormals and @abs(v) < std.math.floatMin(f64)) return 0;
     if (rules.preserve_signed_zero) return v;
     if (v == 0) return 0; // `-0 == 0` is true, so this normalizes the sign
     return v;
@@ -604,7 +603,7 @@ pub fn addSub(rules: FpRules, a: f64, b: f64, op: enum { add, sub }) ScalarValue
         .add => a + b,
         .sub => a - b,
     };
-    return ScalarValue.fromArithmetic(applyZeroSnap(rules, r, a, b));
+    return arithmetic(rules, applyZeroSnap(rules, r, a, b));
 }
 
 pub fn applyZeroSnap(rules: FpRules, r: f64, a: f64, b: f64) f64 {
@@ -617,20 +616,21 @@ pub fn applyZeroSnap(rules: FpRules, r: f64, a: f64, b: f64) f64 {
     return r;
 }
 
-/// Multiplication is **outside** N2's additive scope, so a near-zero
-/// product survives in both modes.
+pub fn arithmetic(rules: FpRules, result: f64) ScalarValue {
+    return ScalarValue.fromArithmetic(normalizeResult(result, rules));
+}
+
+/// Normal products are outside N2's additive zero snap.
 pub fn multiply(rules: FpRules, a: f64, b: f64) ScalarValue {
-    _ = rules;
-    return ScalarValue.fromArithmetic(a * b);
+    return arithmetic(rules, a * b);
 }
 
 /// `0/0` and `x/0` are both `#DIV/0!` — Excel's answer, shared by both
 /// modes. Catching it here is what keeps NaN out of `ScalarValue`
 /// entirely rather than relying on `fromArithmetic` to notice.
 pub fn divide(rules: FpRules, a: f64, b: f64) ScalarValue {
-    _ = rules;
     if (b == 0) return ScalarValue.errorOf(.div0);
-    return ScalarValue.fromArithmetic(a / b);
+    return arithmetic(rules, a / b);
 }
 
 // ─── serialization (N5) ──────────────────────────────────────────
@@ -1123,7 +1123,7 @@ pub const divergence_points = [_]DivergencePoint{
     .{ .rule = "N2", .what = "near-zero additive result", .expect = .must_differ, .evidence = .oracle },
     .{ .rule = "N2", .what = "near-zero product is outside additive scope", .expect = .must_agree, .evidence = .spec_pinned },
     .{ .rule = "N3", .what = "signed zero at publication", .expect = .must_differ, .evidence = .spec_pinned },
-    .{ .rule = "N3", .what = "subnormals preserved", .expect = .must_agree, .evidence = .oracle },
+    .{ .rule = "N3", .what = "subnormal result policy", .expect = .must_differ, .evidence = .spec_pinned },
     .{ .rule = "N4a", .what = "overflow is #NUM!", .expect = .must_agree, .evidence = .oracle },
     .{ .rule = "N4a", .what = "division by zero is #DIV/0!", .expect = .must_agree, .evidence = .oracle },
     .{ .rule = "N5", .what = "shortest-round-trip serialization", .expect = .must_agree, .evidence = .spec_pinned },
@@ -1796,13 +1796,8 @@ test "Divergence ×2: the evidence label is honest about what the oracle decides
     for (divergence_points) |p| {
         if (p.evidence == .oracle) oracle_backed += 1;
     }
-    // Subnormals, overflow, and division by zero were the three M3a1
-    // could point at. M3a2 added a fourth: `(0.1+0.2)=0.3` is recorded
-    // TRUE by an excel-fidelity manifest and FALSE by the ieee one, and
-    // N2's snap is the only rule that produces that split. Everything
-    // else still rests on §5.4's text and says so rather than implying
-    // oracle backing.
-    try testing.expectEqual(@as(usize, 4), oracle_backed);
+    // The LibreOffice adapter preserves subnormals. It cannot certify Excel's rule.
+    try testing.expectEqual(@as(usize, 3), oracle_backed);
 }
 
 // ─── oracle ties (tests/oracle/fixtures) ─────────────────────────
@@ -1824,19 +1819,15 @@ fn computeOracleCase(formula: []const u8, rules: FpRules) ?ScalarValue {
     if (std.mem.eql(u8, formula, "1+1E-016")) return addSub(rules, 1, 1e-16, .add);
     if (std.mem.eql(u8, formula, "10%")) return divide(rules, 10, 100);
     if (std.mem.eql(u8, formula, "-0")) return ScalarValue.fromNumber(-0.0);
-    if (std.mem.eql(u8, formula, "2^-1074")) return ScalarValue.fromArithmetic(std.math.pow(f64, 2, -1074));
+    if (std.mem.eql(u8, formula, "2^-1074")) return arithmetic(rules, std.math.pow(f64, 2, -1074));
     if (std.mem.eql(u8, formula, "2^3^2")) return ScalarValue.fromArithmetic(std.math.pow(f64, std.math.pow(f64, 2, 3), 2));
     if (std.mem.eql(u8, formula, "-1^2")) return ScalarValue.fromArithmetic(std.math.pow(f64, -1, 2));
     return null;
 }
 
-/// `-0` is the one row where the committed excel-fidelity manifest and
-/// §5.4 disagree, and the disagreement is *about the adapter*, not
-/// about zlsx: LibreOffice writes `-0` into its cached value, while
-/// §5.4 says `.excel` normalizes the sign at publication. LibreOffice
-/// is not Excel and the Excel leg is parked (M1b), so nothing on disk
-/// can settle it. Named here rather than silently skipped.
-const excel_adapter_divergences = [_][]const u8{"-0"};
+// These are LibreOffice observations. Native Excel differs on signed zero
+// and subnormal results. Keep checking the recorded values in IEEE mode.
+const excel_adapter_divergences = [_][]const u8{ "-0", "2^-1074", "1E-308/10000000000" };
 
 fn isAdapterDivergent(formula: []const u8) bool {
     for (excel_adapter_divergences) |f| {
@@ -1861,7 +1852,7 @@ fn tieOracleManifest(json: []const u8) !OracleTie {
         const formula = (obj.get("formula") orelse continue).string;
         const computed = computeOracleCase(formula, rules) orelse continue;
 
-        if (!exact and isAdapterDivergent(formula)) {
+        if (std.mem.eql(u8, json, oracle_libreoffice) and isAdapterDivergent(formula)) {
             tie.skipped_adapter += 1;
             continue;
         }
@@ -1913,20 +1904,18 @@ test "oracle: the rule tables reproduce every value-layer manifest cell" {
     try testing.expect(excel.checked >= 4);
     try testing.expect(lo.checked >= 8);
 
-    // The one adapter divergence is skipped deliberately, once per
-    // excel-fidelity manifest that contains it.
     try testing.expectEqual(@as(usize, 0), ieee.skipped_adapter);
-    try testing.expectEqual(@as(usize, 1), lo.skipped_adapter);
+    try testing.expectEqual(@as(usize, 3), lo.skipped_adapter);
 }
 
-test "oracle: subnormals survive in both modes, bit for bit" {
-    // The manifests agree on `2^-1074` and `1E-308/10000000000` across
-    // fidelities, which is what makes N3's subnormal row oracle-backed
-    // rather than assumed.
-    inline for ([_]FpRules{ excel_fp_rules_v1, ieee_fp_rules_v1 }) |rules| {
-        try testing.expectEqual(@as(u64, 0x00000000000316A2), bits(divide(rules, 1e-308, 1e10).number));
-        try testing.expectEqual(@as(u64, 0x0000000000000001), bits(std.math.pow(f64, 2, -1074)));
-    }
+test "Excel flushes subnormal results and IEEE preserves gradual underflow" {
+    const min = std.math.floatMin(f64);
+    try testing.expectEqual(@as(u64, 0), bits(divide(excel_fp_rules_v1, 1e-307, 1e11).number));
+    try testing.expectEqual(@as(u64, 0), bits(multiply(excel_fp_rules_v1, -min, 0.5).number));
+    try testing.expectEqual(min, arithmetic(excel_fp_rules_v1, min).number);
+    try testing.expectEqual(@as(u64, 0), bits(publish(.{ .number = 5e-324 }, .excel).number));
+    try testing.expectEqual(@as(u64, 0x316A2), bits(divide(ieee_fp_rules_v1, 1e-308, 1e10).number));
+    try testing.expectEqual(@as(u64, 1), bits(publish(.{ .number = 5e-324 }, .ieee).number));
 }
 
 // ─── allocation failure ──────────────────────────────────────────

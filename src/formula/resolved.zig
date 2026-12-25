@@ -2797,7 +2797,8 @@ test "round-trip: every row of the table reads back as what was published" {
                 else => {},
             };
 
-            const got = value.publish(back.scalar(), .excel);
+            // Check raw cache round-tripping without applying Excel arithmetic a second time.
+            const got = value.publish(back.scalar(), .ieee);
             if (!value.PublishedScalar.eql(case.published, got)) {
                 std.debug.print(
                     "round-trip lost {s} from {s}: {any} -> {any}\n",

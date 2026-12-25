@@ -2483,13 +2483,8 @@ fn fnMod(ctx: CallCtx, args: []const Value) FnError!Value {
 }
 
 fn fnPower(ctx: CallCtx, args: []const Value) FnError!Value {
-    _ = ctx;
-    // POWER is the function spelling of `^` and runs the same
-    // arithmetic: `applyBinaryScalar`'s `.pow` arm is this same
-    // `std.math.pow` through this same `fromArithmetic`. A workbook must
-    // not get two answers for one operation, so the identity is a
-    // fixture rather than a comment.
-    return arith(std.math.pow(f64, numArg(args, 0), numArg(args, 1)));
+    // Match ^ even when another operation consumes this intermediate.
+    return .{ .scalar = value.arithmetic(ctx.rules(), std.math.pow(f64, numArg(args, 0), numArg(args, 1))) };
 }
 
 fn fnExp(ctx: CallCtx, args: []const Value) FnError!Value {

@@ -5,12 +5,45 @@ on:
     tags:
       - "v*.*.*"
 
+permissions:
+  contents: read
+
+concurrency:
+  group: zlsx-release
+  cancel-in-progress: false
+
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Require stable versions and a tested main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git merge-base --is-ancestor HEAD origin/main
+          version=${GITHUB_REF_NAME#v}
+          grep -Fq ".version = \"$version\"," build.zig.zon
+          grep -Fxq "version = \"$version\"" bindings/python/pyproject.toml
+          gh run list --workflow ci.yml --event push --branch main --commit "$(git rev-parse HEAD)" --json conclusion --jq '.[0].conclusion' | grep -x success
+    permissions:
+      contents: read
+      actions: read
+
+  wheels:
+    needs: verify
+    uses: ./.github/workflows/pypi.yml
+
   build:
+    needs: verify
     name: build / ${{ matrix.triple }}
     runs-on: ubuntu-22.04
     permissions:
-      contents: write
+      contents: read
     # `zig_target` is what Zig's build system accepts (`aarch64-macos`,
     # not the LLVM triple `aarch64-apple-darwin`). `triple` is the
     # conventional name used in the release archive so humans recognise
@@ -68,7 +101,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz" | tar -xJ
+          curl -fsSLo zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  zig.tar.xz" | sha256sum -c -
+          tar -xJf zig.tar.xz
           echo "$PWD/zig-x86_64-linux-0.17.1" >> "$GITHUB_PATH"
 
       - name: Extract version from tag
@@ -110,71 +145,68 @@ jobs:
         if: matrix.archive_format == 'zip'
         run: zip -r "${STAGE}.zip" "$STAGE"
 
-      - name: Upload release asset
-        uses: softprops/action-gh-release@v3
+      - uses: actions/upload-artifact@v7
         with:
-          files: |
-            zlsx-${{ steps.ver.outputs.version }}-${{ matrix.triple }}.${{ matrix.archive_format }}
-          fail_on_unmatched_files: true
-          draft: false
-          prerelease: ${{ contains(steps.ver.outputs.version, '-') }}
+          name: archive-${{ matrix.triple }}
+          path: ${{ env.STAGE }}.${{ matrix.archive_format }}
+          if-no-files-found: error
 
-  checksums:
-    name: checksums
-    needs: build
-    runs-on: ubuntu-22.04
+  publish:
+    needs: [build, wheels]
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Extract version
-        id: ver
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-
-      - name: Download release assets
-        run: |
-          mkdir -p dist
-          gh release download "v${{ steps.ver.outputs.version }}" --dir dist --repo "${{ github.repository }}"
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+          path: dist
+      - name: Verify the full set and publish only a verified draft
         env:
           GH_TOKEN: ${{ github.token }}
-
-      - name: Produce SHA256SUMS
         run: |
-          cd dist
-          sha256sum zlsx-*.* > SHA256SUMS
-
-      - name: Upload SHA256SUMS
-        uses: softprops/action-gh-release@v3
+          set -euo pipefail
+          tag=$GITHUB_REF_NAME
+          python3 scripts/ci/release_assets.py dist "${tag#v}" --create
+          gh release create "$tag" dist/* --draft --verify-tag --generate-notes --title "zlsx $tag"
+          gh release download "$tag" --dir verify
+          cmp dist/SHA256SUMS verify/SHA256SUMS
+          python3 scripts/ci/release_assets.py verify "${tag#v}" --formula packaging/homebrew/zlsx.rb > zlsx.rb
+          ruby -c zlsx.rb
+          gh release edit "$tag" --draft=false
+      - uses: actions/upload-artifact@v7
         with:
-          files: dist/SHA256SUMS
-          fail_on_unmatched_files: true
-
-  homebrew:
-    name: homebrew tap
-    # Must follow `checksums`: the formula's four sha256 values are read
-    # from the SHA256SUMS asset that job uploads.
-    needs: checksums
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Publish the formula to the tap
-        # The tap is a SEPARATE repository, so `github.token` — scoped to
-        # this one — cannot push to it. It needs a PAT with contents:write
-        # on the tap repo, stored as HOMEBREW_TAP_TOKEN.
-        #
-        # Absent that secret this skips with a warning instead of failing.
-        # A red release job over packaging would be worse than the stale
-        # tap it replaces, and the manual path still works:
-        #   scripts/publish_homebrew_tap.sh <version>
+          name: verified-homebrew-formula
+          path: zlsx.rb
+      - name: Open a tap PR or explicitly require local promotion
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
           set -euo pipefail
-          if [ -z "${GH_TOKEN:-}" ]; then
-            echo "::warning title=Homebrew tap not updated::HOMEBREW_TAP_TOKEN is unset. Run scripts/publish_homebrew_tap.sh ${GITHUB_REF_NAME#v} locally, or add the secret."
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "## Homebrew promotion pending" >> "$GITHUB_STEP_SUMMARY"
+            echo "Run scripts/publish_homebrew_tap.sh ${GITHUB_REF_NAME#v} with tap access." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::Awaiting verified manual tap promotion"
             exit 0
           fi
           gh auth setup-git
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           scripts/publish_homebrew_tap.sh "${GITHUB_REF_NAME#v}"
+
+      - name: Require promotion of the exact verified formula
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for _ in {1..75}; do
+            if gh api -H 'Accept: application/vnd.github.raw+json' repos/laurentfabre/homebrew-zlsx/contents/Formula/zlsx.rb > live.rb && cmp -s live.rb zlsx.rb; then
+              echo "Homebrew promotion verified" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::Homebrew promotion incomplete"
+          exit 1

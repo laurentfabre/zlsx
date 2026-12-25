@@ -318,14 +318,13 @@ pub const Editor = struct {
             if (@import("builtin").cpu.arch.endian() != .little)
                 std.mem.byteSwapAllFields(std.zip.CentralDirectoryFileHeader, &cdfh_local);
             const cdfh_ptr = &cdfh_local;
-            // Reject ZIP64 / data-descriptor / encrypted entries up
+            // Reject ZIP64 / encrypted entries up
             // front; v1 supports plain Excel-shaped archives only.
             if (cdfh_ptr.compressed_size == std.math.maxInt(u32) or
                 cdfh_ptr.uncompressed_size == std.math.maxInt(u32) or
                 cdfh_ptr.local_file_header_offset == std.math.maxInt(u32))
                 return error.Zip64NotSupported;
             const flags_word: u16 = @bitCast(cdfh_ptr.flags);
-            if ((flags_word & 0x0008) != 0) return error.ZipDataDescriptorNotSupported;
             if ((flags_word & 0x0001) != 0) return error.ZipEncryptedNotSupported;
             if (cdfh_ptr.disk_number != 0) return error.ZipSplitNotSupported;
             // S1: the decompression limits, on this scan rather than

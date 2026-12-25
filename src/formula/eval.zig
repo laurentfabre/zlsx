@@ -1180,7 +1180,7 @@ pub const Evaluator = struct {
                     .sub => value.addSub(rules, x, y, .sub),
                     .mul => value.multiply(rules, x, y),
                     .div => value.divide(rules, x, y),
-                    .pow => value.ScalarValue.fromArithmetic(std.math.pow(f64, x, y)),
+                    .pow => value.arithmetic(rules, std.math.pow(f64, x, y)),
                     else => unreachable,
                 };
             },
@@ -3689,6 +3689,7 @@ test "M4d: POWER is the function spelling of `^`, and answers identically" {
         .{ "POWER(0,0)", "0^0" },
         .{ "POWER(-8,1/3)", "(-8)^(1/3)" },
         .{ "POWER(2,1024)", "2^1024" },
+        .{ "POWER(2,-1074)*1E307", "(2^-1074)*1E307" },
         .{ "POWER(10,-2)", "10^-2" },
         .{ "POWER(A1,2)", "A1^2" },
     };

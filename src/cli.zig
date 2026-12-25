@@ -2253,7 +2253,11 @@ fn runMain(init: std.process.Init) !u8 {
         else => {},
     }
 
-    var book = switch (try openReadBook(alloc, proc_io, args, err)) {
+    // Keep short-lived read allocations local. Larger archives spill into
+    // the regular allocator and deinit runs before this buffer expires.
+    var scratch: [128 * 1024]u8 = undefined;
+    var first = std.heap.BufferFirstAllocator.init(&scratch, alloc);
+    var book = switch (try openReadBook(first.allocator(), proc_io, args, err)) {
         .exit => |code| return code,
         .book => |b| b,
     };
@@ -2267,6 +2271,18 @@ const OpenOutcome = union(enum) {
     book: xlsx.Book,
     exit: u8,
 };
+
+// A single bounded read avoids repeated central-directory seeks on small
+// workbooks. The eager parser releases the borrowed bytes before returning.
+fn openEager(alloc: std.mem.Allocator, io: std.Io, file: []const u8) !xlsx.Book {
+    const limit = 512 * 1024;
+    const cwd = std.Io.Dir.cwd();
+    const stat = try cwd.statFile(io, file, .{});
+    if (stat.kind != .file or stat.size > limit) return xlsx.Book.open(alloc, io, file);
+    const bytes = try cwd.readFileAlloc(io, file, alloc, .limited(limit));
+    defer alloc.free(bytes);
+    return xlsx.Book.openBuffer(alloc, io, bytes);
+}
 
 /// iter-sst-4 / S3e slice 3: ONE opener for the read family, chosen by
 /// the strategy flags — `Book.open` (everything at open, the file
@@ -2291,7 +2307,7 @@ fn openReadBook(alloc: std.mem.Allocator, io: std.Io, args: Args, err: *std.Io.W
             return .{ .exit = openFailureExit(e) };
         }
     else
-        xlsx.Book.open(alloc, io, args.file) catch |e| {
+        openEager(alloc, io, args.file) catch |e| {
             try err.print("zlsx: cannot open '{s}': {s}\n", .{ args.file, @errorName(e) });
             return .{ .exit = openFailureExit(e) };
         };
