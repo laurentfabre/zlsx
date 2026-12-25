@@ -1,7 +1,7 @@
 name: Fuzz Nightly
 
 # B-fuzz from the post-0.2.9 roadmap. Runs the coverage-guided fuzz
-# targets once per day — on macos-14 today, see PLATFORM below. Crash
+# targets once per day — on macos-15 today, see PLATFORM below. Crash
 # artefacts are uploaded so a regression can be reproduced + replayed locally.
 #
 # THREE BUGS WERE FIXED TO GET THIS WORKING — read before editing:
@@ -69,8 +69,8 @@ permissions:
 
 jobs:
   fuzz:
-    name: fuzz / macos-14
-    runs-on: macos-14
+    name: fuzz / macos-15
+    runs-on: macos-15
     # Hard ceiling: regardless of input duration, never let a
     # single run exceed 90 min. Catches a runaway fuzzer trapped
     # in an instrumentation pathology before it eats the day's
@@ -85,10 +85,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Install Zig 0.16.0
+      - name: Install Zig 0.17.1
         uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.1
 
       - name: Run fuzz session
         env:

@@ -387,7 +387,7 @@ pub fn verifyConfinement(
     edits: []const Edit,
 ) ConfinementError!void {
     var prev_end: u32 = 0;
-    var seen = std.EnumSet(EditKind).initEmpty();
+    var seen = std.EnumSet(EditKind).empty;
     for (edits) |e| {
         if (e.at.start < prev_end) return error.OverlappingEdits;
         if (e.at.end < e.at.start or e.at.end > source.len) return error.UnapprovedRange;
@@ -455,15 +455,15 @@ pub fn markEligible(plane: PlaneTwo) bool {
 /// compares them would only ever fail because someone updated one of
 /// them.
 pub const mark_eligible_planes = blk: {
-    const all = @typeInfo(PlaneTwo).@"enum".fields;
+    const all = std.meta.fieldNames(PlaneTwo);
     var n: usize = 0;
     for (all) |f| {
-        if (markEligible(@field(PlaneTwo, f.name))) n += 1;
+        if (markEligible(@field(PlaneTwo, f))) n += 1;
     }
     var out: [n]PlaneTwo = undefined;
     var i: usize = 0;
     for (all) |f| {
-        const p = @field(PlaneTwo, f.name);
+        const p = @field(PlaneTwo, f);
         if (markEligible(p)) {
             out[i] = p;
             i += 1;
@@ -858,7 +858,7 @@ test "mark eligibility: exactly two planes, and the table agrees" {
     };
     for (always_refuse) |p| try testing.expect(!markEligible(p));
     try testing.expectEqual(
-        @typeInfo(PlaneTwo).@"enum".fields.len,
+        std.meta.fieldNames(PlaneTwo).len,
         always_refuse.len + mark_eligible_planes.len,
     );
 }

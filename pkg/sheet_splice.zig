@@ -321,7 +321,7 @@ const AttrSub = struct { name: []const u8, value: []const u8 };
 fn writeTagWithAttrs(a: Allocator, out: *std.ArrayListUnmanaged(u8), name: []const u8, attrs: []const u8, subs: []const AttrSub, tail: []const u8) Allocator.Error!void {
     try out.append(a, '<');
     try out.appendSlice(a, name);
-    var written = [_]bool{false} ** 8;
+    var written = @as([8]bool, @splat(false));
     assert(subs.len <= written.len);
     var i: usize = 0;
     while (i < attrs.len) {

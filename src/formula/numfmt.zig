@@ -428,7 +428,7 @@ const ParseState = struct {
     gpa: std.mem.Allocator,
     code: []const u8,
     i: usize = 0,
-    seen: ConstructSet = ConstructSet.initEmpty(),
+    seen: ConstructSet = ConstructSet.empty,
 };
 
 fn refusal(reason: Refusal.Reason, at: usize, construct: ?Construct) Refusal {
@@ -865,9 +865,9 @@ fn parseBracket(st: *ParseState) BracketResult {
 }
 
 fn colorByName(body: []const u8) ?Color.NamedColor {
-    inline for (@typeInfo(Color.NamedColor).@"enum".fields) |f| {
-        if (std.ascii.eqlIgnoreCase(body, f.name)) {
-            return @field(Color.NamedColor, f.name);
+    inline for (comptime std.meta.fieldNames(Color.NamedColor)) |f| {
+        if (std.ascii.eqlIgnoreCase(body, f)) {
+            return @field(Color.NamedColor, f);
         }
     }
     return null;
@@ -1047,7 +1047,7 @@ fn analyzeDateSection(st: *ParseState, sec: *Section, tokens: []Token) AnalyzeRe
                 else => null,
             };
             if (f) |ff| {
-                if (@intFromEnum(finest) < @intFromEnum(ff)) finest = ff;
+                if (@backingInt(finest) < @backingInt(ff)) finest = ff;
             }
         },
         .elapsed => |e| {
@@ -1056,7 +1056,7 @@ fn analyzeDateSection(st: *ParseState, sec: *Section, tokens: []Token) AnalyzeRe
                 .minutes => .minute,
                 .seconds => .second,
             };
-            if (@intFromEnum(finest) < @intFromEnum(f)) finest = f;
+            if (@backingInt(finest) < @backingInt(f)) finest = f;
         },
         .subsecond => |sub| {
             finest = .subsecond;
@@ -2261,14 +2261,14 @@ fn expectRefusal(code: []const u8, reason: Refusal.Reason) !void {
 }
 
 test "numfmt_v1: the matrix covers every construct exactly once" {
-    var seen_count = [_]usize{0} ** @typeInfo(Construct).@"enum".fields.len;
+    var seen_count = @as([std.meta.fieldNames(Construct).len]usize, @splat(0));
     for (support_matrix) |row| {
-        seen_count[@intFromEnum(row.construct)] += 1;
+        seen_count[@backingInt(row.construct)] += 1;
     }
-    inline for (@typeInfo(Construct).@"enum".fields) |f| {
-        try testing.expectEqual(@as(usize, 1), seen_count[f.value]);
+    inline for (@typeInfo(Construct).@"enum".field_values) |f_value| {
+        try testing.expectEqual(@as(usize, 1), seen_count[f_value]);
     }
-    try testing.expectEqual(@typeInfo(Construct).@"enum".fields.len, support_matrix.len);
+    try testing.expectEqual(std.meta.fieldNames(Construct).len, support_matrix.len);
 }
 
 test "numfmt_v1: every matrix example answers its row" {
@@ -2316,7 +2316,7 @@ test "numfmt_v1: the refused rows are the park list, derived not restated" {
 
 test "numfmt_v1: every refusal reason has a fixture that produces it" {
     const cases = [_]struct { code: []const u8, reason: Refusal.Reason }{
-        .{ .code = "0" ** (max_format_chars + 1), .reason = .format_too_long },
+        .{ .code = &@as([(max_format_chars + 1)]u8, @splat('0')), .reason = .format_too_long },
         .{ .code = "\"abc", .reason = .unclosed_quote },
         .{ .code = "[Red", .reason = .unclosed_bracket },
         .{ .code = "[Foo]0", .reason = .unknown_bracket_tag },
@@ -2338,8 +2338,8 @@ test "numfmt_v1: every refusal reason has a fixture that produces it" {
     for (cases) |case| try expectRefusal(case.code, case.reason);
     // Reason coverage is derived, not asserted by hand: every enum
     // member must appear in the case table.
-    inline for (@typeInfo(Refusal.Reason).@"enum".fields) |f| {
-        const reason: Refusal.Reason = @enumFromInt(f.value);
+    inline for (@typeInfo(Refusal.Reason).@"enum".field_values) |f_value| {
+        const reason: Refusal.Reason = @fromBackingInt(@intCast(f_value));
         var covered = false;
         for (cases) |case| {
             if (case.reason == reason) covered = true;
@@ -2349,9 +2349,9 @@ test "numfmt_v1: every refusal reason has a fixture that produces it" {
 }
 
 test "numfmt_v1: the §9 length limit is a boundary, not a vicinity" {
-    var at_limit = try expectParseOk("0" ** max_format_chars);
+    var at_limit = try expectParseOk(&@as([max_format_chars]u8, @splat('0')));
     at_limit.deinit(testing.allocator);
-    try expectRefusal("0" ** (max_format_chars + 1), .format_too_long);
+    try expectRefusal(&@as([(max_format_chars + 1)]u8, @splat('0')), .format_too_long);
 }
 
 test "numfmt_v1: plain digit layouts render byte-exactly" {
@@ -2511,8 +2511,8 @@ test "numfmt_v1: every built-in id parses, and describesDate matches the known d
 }
 
 test "numfmt_v1: planeTwo splits the three refusal families" {
-    inline for (@typeInfo(Refusal.Reason).@"enum".fields) |f| {
-        const reason: Refusal.Reason = @enumFromInt(f.value);
+    inline for (@typeInfo(Refusal.Reason).@"enum".field_values) |f_value| {
+        const reason: Refusal.Reason = @fromBackingInt(@intCast(f_value));
         const plane = (Refusal{ .reason = reason, .at = 0, .construct = null }).planeTwo();
         switch (reason) {
             .format_too_long => try testing.expectEqual(parser.PlaneTwo.FormulaLimitExceeded, plane),
@@ -2595,15 +2595,15 @@ fn fuzzNumfmtTarget(_: void, smith: *std.testing.Smith) anyerror!void {
 test "fuzz: no format code can panic, leak, or render non-deterministically" {
     try std.testing.fuzz({}, fuzzNumfmtTarget, .{
         .corpus = &[_][]const u8{
-            "General",   "0.00",                "#,##0.00;[Red](#,##0.00)",
-            "# ??/??",   "?/8",                 "0.00E+00",
-            "##0.0E+0",  "yyyy-mm-dd",          "m/d/yy h:mm",
-            "[h]:mm:ss", "mmss.0",              "[$\u{20AC}-409]#,##0.00",
-            "[$-40C]0",  "[DBNum1]0",           "@",
-            "0;;;",      "[>100]0;[<-100]-0;0", "\"literal\"",
-            "*-_-0%",    "0.0,,",               "\xFF\xFE",
-            "ss.000",    "aaaa",                "b2yyyy",
-            "0" ** 255,  ";;;",                 "[Color56]# ?/?",
+            "General",                  "0.00",                "#,##0.00;[Red](#,##0.00)",
+            "# ??/??",                  "?/8",                 "0.00E+00",
+            "##0.0E+0",                 "yyyy-mm-dd",          "m/d/yy h:mm",
+            "[h]:mm:ss",                "mmss.0",              "[$\u{20AC}-409]#,##0.00",
+            "[$-40C]0",                 "[DBNum1]0",           "@",
+            "0;;;",                     "[>100]0;[<-100]-0;0", "\"literal\"",
+            "*-_-0%",                   "0.0,,",               "\xFF\xFE",
+            "ss.000",                   "aaaa",                "b2yyyy",
+            &@as([255]u8, @splat('0')), ";;;",                 "[Color56]# ?/?",
         },
     });
 }

@@ -2176,6 +2176,8 @@ fn scanCentralDirectory(arena: std.mem.Allocator, buf: []const u8) ![]ZipEntry {
         if (lfh_off_us +| 30 > buf.len) return Error.BadZip;
         const lfh_sig = std.mem.readInt(u32, buf[lfh_offset..][0..4], .little);
         if (lfh_sig != lfh_signature) return Error.BadZip;
+        const local_flags = std.mem.readInt(u16, buf[lfh_offset + 6 ..][0..2], .little);
+        if ((local_flags ^ flags) & 0x0009 != 0) return Error.BadZip;
         const lfh_name_len = std.mem.readInt(u16, buf[lfh_offset + 26 ..][0..2], .little);
         const lfh_extra_len = std.mem.readInt(u16, buf[lfh_offset + 28 ..][0..2], .little);
         // 30 + 2×u16 ≤ 30 + 131070 — fits both u32 and usize without
@@ -2250,6 +2252,12 @@ fn scanCentralDirectory(arena: std.mem.Allocator, buf: []const u8) ![]ZipEntry {
         if (next_off < payload_end) return Error.BadZip;
         const gap = next_off - payload_end;
         if (gap != 12 and gap != 16) return Error.BadZip;
+        const descriptor = buf[payload_end..next_off];
+        if (gap == 16 and std.mem.readInt(u32, descriptor[0..4], .little) != 0x08074b50)
+            return Error.BadZip;
+        // A matching length alone would silently propagate corrupt metadata.
+        if (!std.mem.eql(u8, descriptor[gap - 12 ..], buf[e.cdfh_offset + 16 ..][0..12]))
+            return Error.BadZip;
         e.data_descriptor_len = gap;
     }
 
@@ -3846,7 +3854,7 @@ test "M5d1: an injected post-commit dir fsync failure is a warning on a committe
     const commit = try store.saveControlled(faulty, out_path, .none);
 
     try std.testing.expect(commit.durability_warning);
-    try std.testing.expectEqual(@intFromEnum(std.posix.E.IO), commit.durability_errno);
+    try std.testing.expectEqual(@backingInt(std.posix.E.IO), commit.durability_errno);
     // Success, not an error — and the file it committed opens.
     var reopened = try PartStore.open(std.testing.allocator, io, out_path);
     defer reopened.deinit();
@@ -5122,7 +5130,7 @@ test "PartStore: buffer-backed and file-backed stores take the same path" {
         // Two variants, both exercised below. A third would make this
         // test's claim to cover "both paths" false, so break the build
         // rather than quietly under-test.
-        std.debug.assert(@typeInfo(SourceBacking.Source).@"union".fields.len == 2);
+        std.debug.assert(std.meta.fieldNames(SourceBacking.Source).len == 2);
     }
 
     var threaded: std.Io.Threaded = .init(std.testing.allocator, .{});
@@ -5329,4 +5337,25 @@ test "parseRelationships: entity-encoded TargetMode still reads External (Codex 
     );
     try std.testing.expectEqual(@as(usize, 1), rels.len);
     try std.testing.expectEqual(TargetMode.external, rels[0].target_mode);
+}
+
+test "descriptor metadata must match its central entry and local flags" {
+    const a = std.testing.allocator;
+    var threaded: std.Io.Threaded = .init(a, .{});
+    defer threaded.deinit();
+    const raw = std.Io.Dir.cwd().readFileAlloc(threaded.io(), "tests/corpus/frictionless_2sheets.xlsx", a, .limited(1 << 20)) catch |err| switch (err) {
+        error.FileNotFound => return error.SkipZigTest,
+        else => return err,
+    };
+    defer a.free(raw);
+    var store = try PartStore.openBuffer(a, threaded.io(), raw);
+    const e = store.entries[0];
+    const end = e.payload_offset + e.compressed_size + e.data_descriptor_len;
+    const flags = e.lfh_offset + 6;
+    store.deinit();
+    for ([_]usize{ end - 12, end - 8, end - 4, flags }) |offset| {
+        raw[offset] ^= 8;
+        defer raw[offset] ^= 8;
+        try std.testing.expectError(error.BadZip, PartStore.openBuffer(a, threaded.io(), raw));
+    }
 }

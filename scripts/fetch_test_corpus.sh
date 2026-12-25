@@ -128,12 +128,22 @@ echo "(2) large fixtures —"
 for entry in "${large_files[@]}"; do fetch_optional "$entry"; done
 
 # WDI ships as a zip-of-xlsx; extract idempotently. Write to .tmp
-# first so a failed `unzip` (e.g. if the zip's internal layout
+# first so a failed extraction (e.g. if the zip's internal layout
 # changes upstream) doesn't leave a half-baked file that future
 # runs treat as cached.
 if [[ -f "$dir/wdi_excel.zip" && ! -f "$dir/wdi_excel.xlsx" ]]; then
   printf '  ↻ %-44s (extracting from wdi_excel.zip)\n' "wdi_excel.xlsx"
-  unzip -p "$dir/wdi_excel.zip" WDIEXCEL.xlsx > "$dir/wdi_excel.xlsx.tmp"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -p "$dir/wdi_excel.zip" WDIEXCEL.xlsx > "$dir/wdi_excel.xlsx.tmp"
+  else
+    # Git Bash on Windows ships without unzip. Stream only the named member.
+    python - "$dir/wdi_excel.zip" "$dir/wdi_excel.xlsx.tmp" <<'PYZIP'
+import shutil, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    with archive.open("WDIEXCEL.xlsx") as source, open(sys.argv[2], "wb") as target:
+        shutil.copyfileobj(source, target)
+PYZIP
+  fi
   mv "$dir/wdi_excel.xlsx.tmp" "$dir/wdi_excel.xlsx"
 fi
 

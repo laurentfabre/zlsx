@@ -228,7 +228,7 @@ test "M5a2 KAT: each of the four terms alone distinguishes a draw" {
     // fifth thing a rebuild could accidentally change (see the header on
     // why the component was removed), so the count is asserted rather
     // than left to the field list.
-    try testing.expectEqual(@as(usize, 4), @typeInfo(Key).@"struct".fields.len);
+    try testing.expectEqual(@as(usize, 4), std.meta.fieldNames(Key).len);
 }
 
 test "M5a2 KAT: two occurrences of one name are two paths" {

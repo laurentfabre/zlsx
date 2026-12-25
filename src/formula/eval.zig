@@ -1180,7 +1180,7 @@ pub const Evaluator = struct {
                     .sub => value.addSub(rules, x, y, .sub),
                     .mul => value.multiply(rules, x, y),
                     .div => value.divide(rules, x, y),
-                    .pow => value.ScalarValue.fromArithmetic(std.math.pow(f64, x, y)),
+                    .pow => value.arithmetic(rules, std.math.pow(f64, x, y)),
                     else => unreachable,
                 };
             },
@@ -1257,7 +1257,7 @@ pub const Evaluator = struct {
 
         const rx = value.crossTypeRank(x).?;
         const ry = value.crossTypeRank(y).?;
-        if (rx != ry) return std.math.order(@intFromEnum(rx), @intFromEnum(ry));
+        if (rx != ry) return std.math.order(@backingInt(rx), @backingInt(ry));
 
         return switch (x) {
             .number => |n| self.compareNumbers(n, y.number),
@@ -3689,6 +3689,7 @@ test "M4d: POWER is the function spelling of `^`, and answers identically" {
         .{ "POWER(0,0)", "0^0" },
         .{ "POWER(-8,1/3)", "(-8)^(1/3)" },
         .{ "POWER(2,1024)", "2^1024" },
+        .{ "POWER(2,-1074)*1E307", "(2^-1074)*1E307" },
         .{ "POWER(10,-2)", "10^-2" },
         .{ "POWER(A1,2)", "A1^2" },
     };
@@ -7609,7 +7610,7 @@ test "M8a: the TEXT refusals ride the grammar's planes, not fabricated errors" {
     try testing.expectError(error.LocaleSensitiveInput, h.eval("TEXT(5,\"[$-40C]0\")"));
     try testing.expectError(error.LocaleSensitiveInput, h.eval("TEXT(5,\"[DBNum1]0\")"));
     try testing.expectError(error.LocaleSensitiveInput, h.eval("TEXT(5,\"g\")"));
-    const too_long = "TEXT(5,\"" ++ ("0" ** 256) ++ "\")";
+    const too_long = "TEXT(5,\"" ++ (&@as([256]u8, @splat('0'))) ++ "\")";
     try testing.expectError(error.LimitExceeded, h.eval(too_long));
 }
 
@@ -9464,8 +9465,8 @@ test "budget: an exhausted category is a refusal, not an allocation failure" {
     try h.init(testing.allocator);
     defer h.deinit();
 
-    inline for (@typeInfo(run_inputs.Category).@"enum".fields) |f| {
-        const cat: run_inputs.Category = @enumFromInt(f.value);
+    inline for (@typeInfo(run_inputs.Category).@"enum".field_values) |f_value| {
+        const cat: run_inputs.Category = @fromBackingInt(@intCast(f_value));
         var budget = run_inputs.Budget.init(testing.allocator, .{});
         var opts = h.options();
         opts.budget = &budget;

@@ -2797,7 +2797,8 @@ test "round-trip: every row of the table reads back as what was published" {
                 else => {},
             };
 
-            const got = value.publish(back.scalar(), .excel);
+            // Check raw cache round-tripping without applying Excel arithmetic a second time.
+            const got = value.publish(back.scalar(), .ieee);
             if (!value.PublishedScalar.eql(case.published, got)) {
                 std.debug.print(
                     "round-trip lost {s} from {s}: {any} -> {any}\n",
@@ -3548,8 +3549,8 @@ test "refusal: a value no `<v>` can hold refuses rather than being written" {
 }
 
 test "refusals: every reason has a §10 plane, and the whole gate family shares one" {
-    inline for (@typeInfo(Refusal.Reason).@"enum".fields) |field| {
-        const reason: Refusal.Reason = @enumFromInt(field.value);
+    inline for (@typeInfo(Refusal.Reason).@"enum".field_values) |field_value| {
+        const reason: Refusal.Reason = @fromBackingInt(@intCast(field_value));
         _ = (Refusal{ .reason = reason }).planeTwo();
     }
     inline for (.{
@@ -3653,8 +3654,8 @@ test "spans: a formula's bytes are outside every approved range, except exactly 
 
     const spans = scan.slots[0].spans;
     const f = spans.f.get().?;
-    inline for (@typeInfo(EditKind).@"enum".fields) |field| {
-        const kind: EditKind = @enumFromInt(field.value);
+    inline for (comptime std.meta.fieldNames(EditKind), @typeInfo(EditKind).@"enum".field_values) |field, field_value| {
+        const kind: EditKind = @fromBackingInt(@intCast(field_value));
         if (approvedRange(xml, spans, kind)) |r| {
             if (kind == .f_ref_replace) {
                 try testing.expectEqual(spans.f_ref.get().?.start, r.start);
@@ -3663,7 +3664,7 @@ test "spans: a formula's bytes are outside every approved range, except exactly 
             } else {
                 const disjoint = r.end <= f.start or r.start >= f.end;
                 if (!disjoint) {
-                    std.debug.print("{s} may address the formula\n", .{field.name});
+                    std.debug.print("{s} may address the formula\n", .{field});
                     return error.TestUnexpectedResult;
                 }
             }

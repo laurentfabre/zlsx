@@ -307,12 +307,12 @@ test "ieee fidelity: Excel is a witness and cannot decide its own exam" {
 }
 
 test "the standing table covers every adapter in every fidelity" {
-    inline for (std.meta.fields(Fidelity)) |ff| {
-        const f: Fidelity = @enumFromInt(ff.value);
+    inline for (@typeInfo(Fidelity).@"enum".field_values) |ff_value| {
+        const f: Fidelity = @fromBackingInt(@intCast(ff_value));
         var ranks: [4]u8 = undefined;
         var n: usize = 0;
-        inline for (std.meta.fields(Adapter)) |af| {
-            const a: Adapter = @enumFromInt(af.value);
+        inline for (@typeInfo(Adapter).@"enum".field_values) |af_value| {
+            const a: Adapter = @fromBackingInt(@intCast(af_value));
             ranks[n] = standing(f, a).rank;
             n += 1;
         }
@@ -557,10 +557,10 @@ test "no observations resolves to nothing rather than inventing a value" {
 test "an adapter the capability matrix bars from authority never decides" {
     // `adapters.zig` says the corpus can never be an authority; the
     // precedence table has to agree, in both fidelities.
-    inline for (std.meta.fields(Fidelity)) |ff| {
-        const f: Fidelity = @enumFromInt(ff.value);
-        inline for (std.meta.fields(Adapter)) |af| {
-            const a: Adapter = @enumFromInt(af.value);
+    inline for (@typeInfo(Fidelity).@"enum".field_values) |ff_value| {
+        const f: Fidelity = @fromBackingInt(@intCast(ff_value));
+        inline for (@typeInfo(Adapter).@"enum".field_values) |af_value| {
+            const a: Adapter = @fromBackingInt(@intCast(af_value));
             if (!adapters.get(a).can_be_authority) {
                 try testing.expectEqual(Role.witness, standing(f, a).role);
             }

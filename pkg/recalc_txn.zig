@@ -2114,7 +2114,7 @@ test "M5d1: a real AtomicFile.Commit flips the dormant slot without allocating" 
     // the layer boundary as data rather than re-derived here.
     const commit: atomic_file.Commit = .{
         .durability_warning = true,
-        .durability_errno = @intFromEnum(std.posix.E.IO),
+        .durability_errno = @backingInt(std.posix.E.IO),
     };
 
     // Under an allocator that fails every request: §5.7.9 discovers a
@@ -2128,7 +2128,7 @@ test "M5d1: a real AtomicFile.Commit flips the dormant slot without allocating" 
 
     if (commit.durability_warning) rep.durability.warn(commit.durability_errno);
     try testing.expect(rep.durability.warning);
-    try testing.expectEqual(@intFromEnum(std.posix.E.IO), rep.durability.err_code);
+    try testing.expectEqual(@backingInt(std.posix.E.IO), rep.durability.err_code);
     try testing.expectEqual(@as(usize, 0), failing.allocations);
 }
 

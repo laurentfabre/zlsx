@@ -2483,13 +2483,8 @@ fn fnMod(ctx: CallCtx, args: []const Value) FnError!Value {
 }
 
 fn fnPower(ctx: CallCtx, args: []const Value) FnError!Value {
-    _ = ctx;
-    // POWER is the function spelling of `^` and runs the same
-    // arithmetic: `applyBinaryScalar`'s `.pow` arm is this same
-    // `std.math.pow` through this same `fromArithmetic`. A workbook must
-    // not get two answers for one operation, so the identity is a
-    // fixture rather than a comment.
-    return arith(std.math.pow(f64, numArg(args, 0), numArg(args, 1)));
+    // Match ^ even when another operation consumes this intermediate.
+    return .{ .scalar = value.arithmetic(ctx.rules(), std.math.pow(f64, numArg(args, 0), numArg(args, 1))) };
 }
 
 fn fnExp(ctx: CallCtx, args: []const Value) FnError!Value {
@@ -9069,10 +9064,10 @@ test "registry: the five required fields have no defaults" {
     const required = [_][]const u8{ "name", "arity", "coercion", "volatility", "propagation" };
     var found: usize = 0;
     inline for (required) |want| {
-        inline for (@typeInfo(Function).@"struct".fields) |f| {
-            if (comptime std.mem.eql(u8, f.name, want)) {
+        inline for (@typeInfo(Function).@"struct".field_names, @typeInfo(Function).@"struct".field_attrs) |f, attrs| {
+            if (comptime std.mem.eql(u8, f, want)) {
                 found += 1;
-                try testing.expect(f.default_value_ptr == null);
+                try testing.expect(attrs.default_value_ptr == null);
             }
         }
     }
@@ -9084,8 +9079,8 @@ test "registry: the five required fields have no defaults" {
     // this test exists to catch. Both are `@typeInfo` questions, and
     // only asking one of them would leave half the claim untested.
     var mandatory: usize = 0;
-    inline for (@typeInfo(Function).@"struct".fields) |f| {
-        if (f.default_value_ptr == null) mandatory += 1;
+    inline for (@typeInfo(Function).@"struct".field_attrs) |attrs| {
+        if (attrs.default_value_ptr == null) mandatory += 1;
     }
     try testing.expectEqual(required.len, mandatory);
 }
@@ -9224,7 +9219,7 @@ test "registry: liftability follows the coercion classes" {
 }
 
 test "registry: the four propagation classes are all represented" {
-    var seen = std.EnumSet(value.PropagationClass).initEmpty();
+    var seen = std.EnumSet(value.PropagationClass).empty;
     for (&functions) |*f| seen.insert(f.propagation);
     // `per_element` belongs to the elementwise operators rather than to
     // a named function, so three of the four appear in this table.

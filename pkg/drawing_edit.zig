@@ -702,8 +702,8 @@ test "an unprefixed anchor under a foreign default namespace is not an anchor â€
 
 test "a spreadsheetDrawing binding the walk cannot spell refuses MalformedDrawingXml; the 100-byte limit itself is followed" {
     const a = testing.allocator;
-    const at_limit = "p" ** 100;
-    const past_limit = "p" ** 101;
+    const at_limit = &@as([100]u8, @splat('p'));
+    const past_limit = &@as([101]u8, @splat('p'));
     // Under the limit: the anchor under the long prefix shifts.
     {
         const root = "<xdr:wsDr xmlns:xdr=\"" ++ ns_xdr ++ "\" xmlns:" ++ at_limit ++ "=\"" ++ ns_xdr ++ "\">";

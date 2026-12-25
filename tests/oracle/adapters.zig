@@ -100,15 +100,15 @@ test "every adapter has exactly one capability row" {
     // An adapter added to the enum without a row here would hit
     // `unreachable` in `get` at runtime; this turns that into a test
     // failure at the point the enum changes.
-    inline for (std.meta.fields(Adapter)) |field| {
-        const adapter: Adapter = @enumFromInt(field.value);
+    inline for (@typeInfo(Adapter).@"enum".field_values) |field_value| {
+        const adapter: Adapter = @fromBackingInt(@intCast(field_value));
         var seen: usize = 0;
         for (all) |c| {
             if (c.adapter == adapter) seen += 1;
         }
         try testing.expectEqual(@as(usize, 1), seen);
     }
-    try testing.expectEqual(std.meta.fields(Adapter).len, all.len);
+    try testing.expectEqual(std.meta.fieldNames(Adapter).len, all.len);
 }
 
 test "every adapter that runs an application requires sentinels that can prove it" {

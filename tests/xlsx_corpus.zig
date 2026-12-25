@@ -612,7 +612,6 @@ fn isRefusalSkip(err: anyerror) bool {
 /// for ALL axes when this fires.
 fn isOpenSkip(err: anyerror) bool {
     return switch (err) {
-        error.ZipDataDescriptorNotSupported,
         error.ZipEncryptedNotSupported,
         error.Zip64NotSupported,
         error.ZipSplitNotSupported,

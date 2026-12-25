@@ -4202,18 +4202,18 @@ test "ChartFormulaWalk: one carrier walk for the read and the sweep — self-clo
     // scratch's own bound (124: `</p:f` is four bytes over a 128-byte
     // buffer) is an internal invariant only `initWithPrefixes` can
     // reach — strict refuses, lenient serves nothing…
-    const long_prefix = "p" ** 130;
+    const long_prefix = &@as([130]u8, @splat('p'));
     const long_bound = "<" ++ long_prefix ++ ":chartSpace xmlns:" ++ long_prefix ++ "=\"http://schemas.openxmlformats.org/drawingml/2006/chart\"><" ++ long_prefix ++ ":f>R!A1</" ++ long_prefix ++ ":f></" ++ long_prefix ++ ":chartSpace>";
     try std.testing.expectError(error.MalformedDrawingXml, extractSeriesRefs(a, long_bound, long_prefix, null, .strict));
     const long_len = try extractSeriesRefs(a, long_bound, long_prefix, null, .lenient);
     defer a.free(long_len);
     try std.testing.expectEqual(@as(usize, 0), long_len.len);
-    const edge_prefix = "p" ** 124;
+    const edge_prefix = &@as([124]u8, @splat('p'));
     const edge_bound = "<" ++ edge_prefix ++ ":chartSpace><" ++ edge_prefix ++ ":f>R!A1</" ++ edge_prefix ++ ":f></" ++ edge_prefix ++ ":chartSpace>";
     const edge_refs = try extractSeriesRefs(a, edge_bound, edge_prefix, null, .strict);
     defer a.free(edge_refs);
     try std.testing.expectEqual(@as(usize, 1), edge_refs.len);
-    try std.testing.expectError(error.MalformedDrawingXml, extractSeriesRefs(a, edge_bound, "p" ** 125, null, .strict));
+    try std.testing.expectError(error.MalformedDrawingXml, extractSeriesRefs(a, edge_bound, &@as([125]u8, @splat('p')), null, .strict));
     // …because the production entry (`init`, the resolver) never
     // hands the walk a prefix past `max_prefix_len` (100): at the
     // limit the carrier is served; one byte over, the binding is
@@ -4221,12 +4221,12 @@ test "ChartFormulaWalk: one carrier walk for the read and the sweep — self-clo
     // under the canonical `c` and finding nothing, while lenient
     // walks what resolves — nothing (in-house CF-DOC-201: the verdict
     // the docs promised for a bound no production part could reach).
-    const at_limit = "p" ** 100;
+    const at_limit = &@as([100]u8, @splat('p'));
     const at_limit_part = "<" ++ at_limit ++ ":chartSpace xmlns:" ++ at_limit ++ "=\"http://schemas.openxmlformats.org/drawingml/2006/chart\"><" ++ at_limit ++ ":f>R!A1</" ++ at_limit ++ ":f></" ++ at_limit ++ ":chartSpace>";
     var lw = ChartFormulaWalk.init(at_limit_part);
     const lf = (try lw.next(.strict)).?;
     try std.testing.expectEqualStrings("R!A1", at_limit_part[lf.body_start..lf.body_end]);
-    const over = "p" ** 101;
+    const over = &@as([101]u8, @splat('p'));
     const over_part = "<" ++ over ++ ":chartSpace xmlns:" ++ over ++ "=\"http://schemas.openxmlformats.org/drawingml/2006/chart\"><" ++ over ++ ":f>R!A1</" ++ over ++ ":f></" ++ over ++ ":chartSpace>";
     var ow = ChartFormulaWalk.init(over_part);
     try std.testing.expectError(error.MalformedChartXml, ow.next(.strict));
@@ -4240,7 +4240,7 @@ test "ChartFormulaWalk: one carrier walk for the read and the sweep — self-clo
     // The probe reads the whole part, not the resolver's root window,
     // and refuses ANY chart-namespace binding the walk does not
     // follow (in-house CF-REL-301): a prefix that runs past 4 KiB…
-    const huge = "p" ** 4200;
+    const huge = &@as([4200]u8, @splat('p'));
     const huge_part = "<" ++ huge ++ ":chartSpace xmlns:" ++ huge ++ "=\"http://schemas.openxmlformats.org/drawingml/2006/chart\"><" ++ huge ++ ":f>R!A1</" ++ huge ++ ":f></" ++ huge ++ ":chartSpace>";
     var hw = ChartFormulaWalk.init(huge_part);
     try std.testing.expectError(error.MalformedChartXml, hw.next(.strict));
@@ -4255,7 +4255,7 @@ test "ChartFormulaWalk: one carrier walk for the read and the sweep — self-clo
     // …and a plausible prefix declared beyond the root window, while
     // the canonical `c` declared there is the fallback the walk
     // follows anyway and its carrier is served.
-    const pad = "x" ** 4200;
+    const pad = &@as([4200]u8, @splat('x'));
     const beyond_zz = "<zz:chartSpace pad=\"" ++ pad ++ "\" xmlns:zz=\"http://schemas.openxmlformats.org/drawingml/2006/chart\"><zz:f>R!A1</zz:f></zz:chartSpace>";
     var bzw = ChartFormulaWalk.init(beyond_zz);
     try std.testing.expectError(error.MalformedChartXml, bzw.next(.strict));
@@ -4500,8 +4500,8 @@ test "resolveDrawingPrefixes: the default namespace is a prefix — empty primar
 
 test "resolveDrawingPrefixes: a spreadsheetDrawing binding the walk cannot spell is xdr_rejected — overlong, past the replay cap; a decoy is text; the limit is followed" {
     const uri = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
-    const at_limit = "p" ** 100;
-    const past_limit = "p" ** 101;
+    const at_limit = &@as([100]u8, @splat('p'));
+    const past_limit = &@as([101]u8, @splat('p'));
     // Overlong beside a followed primary.
     {
         const p = resolveDrawingPrefixes("<xdr:wsDr xmlns:xdr=\"" ++ uri ++ "\" xmlns:" ++ past_limit ++ "=\"" ++ uri ++ "\"/>");
@@ -4575,7 +4575,7 @@ test "anchors read: an openpyxl-shaped default-namespace drawing lists its image
         var store = try PartStore.open(a, io, "tests/corpus/openpyxl_chart.xlsx");
         defer store.deinit();
         const drawing = if (reject)
-            try std.mem.replaceOwned(u8, a, drawing_default, "<wsDr ", "<wsDr xmlns:" ++ ("p" ** 101) ++ "=\"" ++ uri ++ "\" ")
+            try std.mem.replaceOwned(u8, a, drawing_default, "<wsDr ", "<wsDr xmlns:" ++ (&@as([101]u8, @splat('p'))) ++ "=\"" ++ uri ++ "\" ")
         else
             try a.dupe(u8, drawing_default);
         defer a.free(drawing);

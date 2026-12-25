@@ -3589,7 +3589,7 @@ fn parseTheme(book: *Book, xml: []const u8) !void {
     };
     // `schema_colors[i]` follows the XML order above.
     var schema_colors: [12]u32 = undefined;
-    var got: [12]bool = .{false} ** 12;
+    var got: [12]bool = @splat(false);
     for (tags, 0..) |tag, i| {
         const open = std.mem.indexOf(u8, scheme, tag) orelse continue;
         const start = open + tag.len;

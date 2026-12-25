@@ -528,7 +528,7 @@ pub fn Trace(comptime Stage: type) type {
     return struct {
         const Self = @This();
         /// Bounded by the enum: a driver cannot visit a stage twice.
-        buf: [@typeInfo(Stage).@"enum".fields.len]Stage = undefined,
+        buf: [std.meta.fieldNames(Stage).len]Stage = undefined,
         len: usize = 0,
 
         pub fn push(self: *Self, s: Stage) void {
@@ -555,7 +555,7 @@ comptime {
 }
 
 fn assertPermutation(comptime E: type, order: []const E) void {
-    const fields = @typeInfo(E).@"enum".fields;
+    const fields = std.meta.fieldNames(E);
     assert(order.len == fields.len);
     for (order, 0..) |s, i| {
         for (order[i + 1 ..]) |t| assert(s != t);

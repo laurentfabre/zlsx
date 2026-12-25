@@ -106,7 +106,7 @@ const good: Record = .{
     .os = "macOS 26.5 (Darwin 25.5.0)",
     .locale = "en_US.UTF-8",
     .extractor_version = "oracle-extractor-1",
-    .workbook_digest = "0" ** 64,
+    .workbook_digest = &@as([64]u8, @splat('0')),
     .recorded = "2026-08-03",
 };
 
@@ -119,13 +119,13 @@ test "every field is mandatory" {
     // Walk the struct: blanking ANY field must fail. Written as a loop
     // over field names so a field added later is covered without anyone
     // remembering to extend the test.
-    inline for (std.meta.fields(Record)) |field| {
+    inline for (comptime std.meta.fieldNames(Record)) |field| {
         var r = good;
-        @field(r, field.name) = "";
+        @field(r, field) = "";
         // A blank adapter fails the enum parse first; every other blank
         // reaches the emptiness check.
         try testing.expectError(
-            if (std.mem.eql(u8, field.name, "adapter"))
+            if (std.mem.eql(u8, field, "adapter"))
                 error.ProvenanceUnknownAdapter
             else
                 error.ProvenanceMissingField,
@@ -140,15 +140,15 @@ test "digest must be 64 lowercase hex characters" {
     try testing.expectError(error.ProvenanceBadDigest, short.validate());
 
     var upper = good;
-    upper.workbook_digest = "A" ** 64;
+    upper.workbook_digest = &@as([64]u8, @splat('A'));
     try testing.expectError(error.ProvenanceBadDigest, upper.validate());
 
     var nonhex = good;
-    nonhex.workbook_digest = "g" ** 64;
+    nonhex.workbook_digest = &@as([64]u8, @splat('g'));
     try testing.expectError(error.ProvenanceBadDigest, nonhex.validate());
 
     var ok = good;
-    ok.workbook_digest = "0123456789abcdef" ** 4;
+    ok.workbook_digest = &@as([4 * "0123456789abcdef".len]u8, @bitCast(@as([4]["0123456789abcdef".len]u8, @splat("0123456789abcdef".*))));
     try ok.validate();
 }
 

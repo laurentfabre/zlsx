@@ -21,7 +21,7 @@ FIXTURE="$WORK/fixture.xlsx"
 
 # Same pin and same reasoning as tests/emb-4/run-matrix.sh: the helpers
 # use 0.16's `std.process.Init` entry point and do not compile under 0.15.x.
-ZIG_PIN=0.16.0
+ZIG_PIN=0.17.1
 if [[ -z "${ZIG:-}" ]]; then
   if [[ -x "$HOME/.zvm/$ZIG_PIN/zig" ]]; then ZIG="$HOME/.zvm/$ZIG_PIN/zig"; else ZIG="$(command -v zig)"; fi
 fi

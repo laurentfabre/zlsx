@@ -268,7 +268,7 @@ test "floats stay in [0, 1) over a long run" {
 
 test "integers are uniform over their range, including the degenerate one" {
     var r = Rng.init(7);
-    var seen = [_]usize{0} ** 6;
+    var seen = @as([6]usize, @splat(0));
     for (0..60_000) |_| {
         const v = r.nextIntInclusive(1, 6);
         try testing.expect(v >= 1 and v <= 6);

@@ -17,7 +17,7 @@
 # tarball so downstream C consumers can install them manually.
 
 class Zlsx < Formula
-  desc "Tiny, read-only .xlsx parser + CLI (Zig, no third-party deps)"
+  desc "Read, edit and recalculate Excel workbooks"
   homepage "https://github.com/laurentfabre/zlsx"
   # Keep version synced with build.zig.zon — the smoke `test do` block
   # exercises both `zlsx` and `zlsx-extract-images`, and the latter
@@ -65,7 +65,10 @@ class Zlsx < Formula
   end
 
   test do
-    # Basic sanity: --help prints usage.
+    assert_equal "zlsx #{version}", shell_output("#{bin}/zlsx --version").strip
+    assert_path_exists include/"zlsx.h"
+    assert_path_exists lib/shared_library("libzlsx")
+    assert_path_exists lib/"libzlsx.a"
     assert_match "usage: zlsx", shell_output("#{bin}/zlsx --help")
     # extract-images binary is present (0.3.0+) and prints its usage
     # banner on stderr when invoked with no args. Exit code 1 is the

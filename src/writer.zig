@@ -3326,7 +3326,7 @@ test "Writer: addSheet validates sheet names (length, reserved chars, History)" 
 
     // Reject every rule.
     try std.testing.expectError(error.InvalidSheetName, w.addSheet(""));
-    try std.testing.expectError(error.InvalidSheetName, w.addSheet("A" ** 32)); // > 31 chars
+    try std.testing.expectError(error.InvalidSheetName, w.addSheet(&@as([32]u8, @splat('A')))); // > 31 chars
     try std.testing.expectError(error.InvalidSheetName, w.addSheet("Sheet/1"));
     try std.testing.expectError(error.InvalidSheetName, w.addSheet("Sheet\\1"));
     try std.testing.expectError(error.InvalidSheetName, w.addSheet("Sheet?1"));
@@ -3341,7 +3341,7 @@ test "Writer: addSheet validates sheet names (length, reserved chars, History)" 
     try std.testing.expectError(error.InvalidSheetName, w.addSheet("HISTORY"));
 
     // Exactly 31 chars still valid.
-    const exactly_31 = "A" ** 31;
+    const exactly_31 = &@as([31]u8, @splat('A'));
     _ = try w.addSheet(exactly_31);
 }
 
@@ -3918,11 +3918,11 @@ test "fuzz Writer: random stage 2-5 style combos survive round-trip" {
             if (rng.boolean()) style.font_name = font_names[rng.intRangeAtMost(usize, 0, font_names.len - 1)];
             if (rng.boolean()) style.font_color_argb = rng.int(u32);
             // Alignment
-            if (rng.boolean()) style.alignment_horizontal = @enumFromInt(rng.intRangeAtMost(u8, 0, 7));
+            if (rng.boolean()) style.alignment_horizontal = @fromBackingInt(@intCast(rng.intRangeAtMost(u8, 0, 7)));
             if (rng.boolean()) style.wrap_text = true;
             // Fill
             if (rng.boolean()) {
-                style.fill_pattern = @enumFromInt(rng.intRangeAtMost(u8, 0, 18));
+                style.fill_pattern = @fromBackingInt(@intCast(rng.intRangeAtMost(u8, 0, 18)));
                 if (rng.boolean()) style.fill_fg_argb = rng.int(u32);
                 if (rng.boolean()) style.fill_bg_argb = rng.int(u32);
             }
@@ -3936,7 +3936,7 @@ test "fuzz Writer: random stage 2-5 style combos survive round-trip" {
                     3 => &style.border_bottom,
                     else => &style.border_diagonal,
                 };
-                side_ptr.style = @enumFromInt(rng.intRangeAtMost(u8, 0, 13));
+                side_ptr.style = @fromBackingInt(@intCast(rng.intRangeAtMost(u8, 0, 13)));
                 if (rng.boolean()) side_ptr.color_argb = rng.int(u32);
             }
             if (rng.boolean()) style.diagonal_up = true;
@@ -4199,9 +4199,9 @@ test "deflate: round-trip on canonical inputs" {
     try std.testing.expect(try deflateRoundTrip(alloc, "abc"));
     try std.testing.expect(try deflateRoundTrip(alloc, "abcdef"));
     try std.testing.expect(try deflateRoundTrip(alloc, "abcabc")); // short backref
-    try std.testing.expect(try deflateRoundTrip(alloc, "a" ** 258)); // fits exactly in one max-length match
-    try std.testing.expect(try deflateRoundTrip(alloc, "x" ** 259)); // one max-length + one literal
-    try std.testing.expect(try deflateRoundTrip(alloc, "abcdefghij" ** 100));
+    try std.testing.expect(try deflateRoundTrip(alloc, &@as([258]u8, @splat('a')))); // fits exactly in one max-length match
+    try std.testing.expect(try deflateRoundTrip(alloc, &@as([259]u8, @splat('x')))); // one max-length + one literal
+    try std.testing.expect(try deflateRoundTrip(alloc, &@as([100 * "abcdefghij".len]u8, @bitCast(@as([100]["abcdefghij".len]u8, @splat("abcdefghij".*))))));
     try std.testing.expect(try deflateRoundTrip(alloc,
         \\<worksheet><sheetData>
         \\<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>42</v></c></row>
@@ -4296,8 +4296,8 @@ test "fuzz Writer state-machine: random op ordering with invariants" {
         var w = Writer.init(std.testing.allocator);
         defer w.deinit();
 
-        var expected_rows: [8]usize = [_]usize{0} ** 8;
-        var sheet_handles: [8]?*SheetWriter = [_]?*SheetWriter{null} ** 8;
+        var expected_rows: [8]usize = @as([8]usize, @splat(0));
+        var sheet_handles: [8]?*SheetWriter = @as([8]?*SheetWriter, @splat(null));
         var n_sheets: usize = 0;
         const unique_sst_tracker: usize = 0; // reserved for future per-row invariants
         var str_store: [32]u8 = undefined;

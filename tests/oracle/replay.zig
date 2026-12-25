@@ -196,7 +196,7 @@ test "PROOF: replay rejects a run whose sentinel came back unchanged" {
         .sheets = try a.dupe([]const u8, &.{sentinel_set.sheet}),
         .cells = try cells.toOwnedSlice(a),
         .calc = .{},
-        .digest = "0".* ** 64,
+        .digest = @splat('0'),
     };
     defer stale.deinit();
 
@@ -233,7 +233,7 @@ test "PROOF: the same workbook with recalculated sentinels is accepted" {
         .sheets = try a.dupe([]const u8, &.{sentinel_set.sheet}),
         .cells = try cells.toOwnedSlice(a),
         .calc = .{},
-        .digest = "0".* ** 64,
+        .digest = @splat('0'),
     };
     defer fresh.deinit();
 

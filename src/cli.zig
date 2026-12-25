@@ -911,6 +911,7 @@ fn parseArgs(raw_argv: []const []const u8) ArgError!Args {
 fn writeUsage(w: *std.Io.Writer) !void {
     try w.writeAll(
         \\usage: zlsx [<subcommand>] <file.xlsx> [options]
+        \\       zlsx --version
         \\
         \\formula sub-commands (M6, own grammars — see each --help):
         \\  eval              evaluate one formula against a workbook (NDJSON)
@@ -1976,7 +1977,7 @@ const signals = struct {
     /// Linux uses a generated `SIG` enum, other targets an int — so
     /// derive it from `Sigaction.handler_fn` instead of hard-coding
     /// `i32`, which only compiled on some targets.
-    const SigArg = @typeInfo(@typeInfo(std.posix.Sigaction.handler_fn).pointer.child).@"fn".params[0].type.?;
+    const SigArg = @typeInfo(@typeInfo(std.posix.Sigaction.handler_fn).pointer.child).@"fn".param_types[0].?;
 
     fn onSigpipe(_: SigArg) callconv(.c) void {
         sigpipe_fired.store(true, .release);
@@ -2107,14 +2108,14 @@ fn runMain(init: std.process.Init) !u8 {
     // page_allocator (also pure-Zig, slightly higher per-alloc cost but
     // fine for short-lived CLIs).
     var gpa: std.heap.DebugAllocator(.{}) = .init;
-    defer if (builtin.mode == .Debug) {
+    defer if (builtin.mode == .debug) {
         _ = gpa.deinit();
     };
     const release_alloc: std.mem.Allocator = if (builtin.single_threaded)
         std.heap.page_allocator
     else
         std.heap.smp_allocator;
-    const alloc = if (builtin.mode == .Debug) gpa.allocator() else release_alloc;
+    const alloc = if (builtin.mode == .debug) gpa.allocator() else release_alloc;
 
     // 0.16 hands main its Io and argv through `std.process.Init`
     // rather than exposing them ambiently — `std.process.argsAlloc` is
@@ -2143,6 +2144,12 @@ fn runMain(init: std.process.Init) !u8 {
     var stderr_file = std.Io.File.stderr().writer(proc_io, &stderr_buf);
     const err = &stderr_file.interface;
     defer err.flush() catch {};
+
+    if (raw_args.len == 2 and std.mem.eql(u8, raw_args[1], "--version")) {
+        try out.print("zlsx {s}\n", .{@import("build_options").version});
+        try out.flush();
+        return 0;
+    }
 
     // dbx-1: the Databricks family has its own argument grammar (no
     // local workbook positional, env-based auth), so it delegates the
@@ -2246,7 +2253,11 @@ fn runMain(init: std.process.Init) !u8 {
         else => {},
     }
 
-    var book = switch (try openReadBook(alloc, proc_io, args, err)) {
+    // Keep short-lived read allocations local. Larger archives spill into
+    // the regular allocator and deinit runs before this buffer expires.
+    var scratch: [128 * 1024]u8 = undefined;
+    var first = std.heap.BufferFirstAllocator.init(&scratch, alloc);
+    var book = switch (try openReadBook(first.allocator(), proc_io, args, err)) {
         .exit => |code| return code,
         .book => |b| b,
     };
@@ -2260,6 +2271,18 @@ const OpenOutcome = union(enum) {
     book: xlsx.Book,
     exit: u8,
 };
+
+// A single bounded read avoids repeated central-directory seeks on small
+// workbooks. The eager parser releases the borrowed bytes before returning.
+fn openEager(alloc: std.mem.Allocator, io: std.Io, file: []const u8) !xlsx.Book {
+    const limit = 512 * 1024;
+    const cwd = std.Io.Dir.cwd();
+    const stat = try cwd.statFile(io, file, .{});
+    if (stat.kind != .file or stat.size > limit) return xlsx.Book.open(alloc, io, file);
+    const bytes = try cwd.readFileAlloc(io, file, alloc, .limited(limit));
+    defer alloc.free(bytes);
+    return xlsx.Book.openBuffer(alloc, io, bytes);
+}
 
 /// iter-sst-4 / S3e slice 3: ONE opener for the read family, chosen by
 /// the strategy flags — `Book.open` (everything at open, the file
@@ -2284,7 +2307,7 @@ fn openReadBook(alloc: std.mem.Allocator, io: std.Io, args: Args, err: *std.Io.W
             return .{ .exit = openFailureExit(e) };
         }
     else
-        xlsx.Book.open(alloc, io, args.file) catch |e| {
+        openEager(alloc, io, args.file) catch |e| {
             try err.print("zlsx: cannot open '{s}': {s}\n", .{ args.file, @errorName(e) });
             return .{ .exit = openFailureExit(e) };
         };

@@ -61,7 +61,7 @@ pub fn forAdapter(adapter: @import("provenance.zig").Adapter) []const sentinel.S
 const testing = std.testing;
 
 test "the set covers all three sentinel kinds, on distinct cells" {
-    var seen: std.EnumSet(sentinel.Kind) = .initEmpty();
+    var seen: std.EnumSet(sentinel.Kind) = .empty;
     for (all) |s| {
         try testing.expect(!seen.contains(s.kind)); // no duplicate kinds
         seen.insert(s.kind);
