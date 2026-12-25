@@ -1,9 +1,18 @@
 name: Release
 
 on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable tag to retry
+        required: true
+        type: string
   push:
     tags:
       - "v*.*.*"
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: read
@@ -14,19 +23,25 @@ concurrency:
 
 jobs:
   verify:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    outputs:
+      revision: ${{ steps.pin.outputs.revision }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - name: Require stable versions and a tested main commit
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+      - id: pin
+        name: Require stable versions and a tested main commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           git merge-base --is-ancestor HEAD origin/main
-          version=${GITHUB_REF_NAME#v}
+          version=${RELEASE_TAG#v}
           grep -Fq ".version = \"$version\"," build.zig.zon
           grep -Fxq "version = \"$version\"" bindings/python/pyproject.toml
           gh run list --workflow ci.yml --event push --branch main --commit "$(git rev-parse HEAD)" --json conclusion --jq '.[0].conclusion' | grep -x success
@@ -36,7 +51,9 @@ jobs:
 
   wheels:
     needs: verify
-    uses: ./.github/workflows/pypi.yml
+    uses: ./.github/workflows/wheels.yml
+    with:
+      revision: ${{ needs.verify.outputs.revision }}
 
   build:
     needs: verify
@@ -96,6 +113,8 @@ jobs:
             staticlib_name: zlsx_static.lib
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.verify.outputs.revision }}
 
       - name: Install Zig 0.17.1
         shell: bash
@@ -108,7 +127,7 @@ jobs:
 
       - name: Extract version from tag
         id: ver
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        run: echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
 
       - name: Build release artifacts
         run: zig build -Doptimize=ReleaseFast -Dtarget=${{ matrix.zig_target }}
@@ -152,12 +171,14 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [build, wheels]
+    needs: [verify, build, wheels]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.verify.outputs.revision }}
       - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
@@ -167,7 +188,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag=$GITHUB_REF_NAME
+          tag=$RELEASE_TAG
           python3 scripts/ci/release_assets.py dist "${tag#v}" --create
           gh release create "$tag" dist/* --draft --verify-tag --generate-notes --title "zlsx $tag"
           gh release download "$tag" --dir verify
@@ -186,14 +207,14 @@ jobs:
           set -euo pipefail
           if [[ -z "$GH_TOKEN" ]]; then
             echo "## Homebrew promotion pending" >> "$GITHUB_STEP_SUMMARY"
-            echo "Run scripts/publish_homebrew_tap.sh ${GITHUB_REF_NAME#v} with tap access." >> "$GITHUB_STEP_SUMMARY"
+            echo "Run scripts/publish_homebrew_tap.sh ${RELEASE_TAG#v} with tap access." >> "$GITHUB_STEP_SUMMARY"
             echo "::warning::Awaiting verified manual tap promotion"
             exit 0
           fi
           gh auth setup-git
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          scripts/publish_homebrew_tap.sh "${GITHUB_REF_NAME#v}"
+          scripts/publish_homebrew_tap.sh "${RELEASE_TAG#v}"
 
       - name: Require promotion of the exact verified formula
         timeout-minutes: 20
