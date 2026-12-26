@@ -76,3 +76,7 @@ Open an issue at <https://github.com/laurentfabre/zlsx/issues>.
 
 For commercial licensing inquiries, see [LICENSE](LICENSE) §
 "Commercial use" or email `laurent.fabre@gmail.com`.
+
+## Testing access
+
+The public repository allows source review. The free evaluation applies to official release artifacts only. Reproduce issues with those builds and supply synthetic examples. Contact the maintainer through the [licensing information](README.md#commercial-licensing) for source build and modification rights before contributing code. Only contributors with those rights should run source-based tests.

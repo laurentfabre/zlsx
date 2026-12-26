@@ -3,18 +3,40 @@ import argparse
 import hashlib
 from pathlib import Path
 import re
+import struct
 import sys
 import tarfile
 import zipfile
 
 UNIX = ("aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-linux-musl", "x86_64-linux-musl")
-WHEELS = ("macosx_11_0_arm64", "macosx_10_12_x86_64", "manylinux_2_28_x86_64",
+WHEELS = ("macosx_15_0_arm64", "macosx_15_0_x86_64", "manylinux_2_28_x86_64",
           "manylinux_2_28_aarch64", "win_amd64")
 
 
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def check_mach(data, arm, maximum=(15, 0)):
+    # The release ships thin 64-bit little-endian Mach-O binaries.
+    magic, cpu, _, _, count, size, _, _ = struct.unpack_from("<8I", data)
+    require(magic == 0xfeedfacf and cpu == (0x100000c if arm else 0x1000007), "wrong Mach-O architecture")
+    pos, end = 32, 32 + size
+    require(end <= len(data), "truncated load commands")
+    seen = False
+    for _ in range(count):
+        require(pos + 8 <= end, "missing load command")
+        cmd, length = struct.unpack_from("<II", data, pos)
+        require(length >= 8 and pos + length <= end, "invalid load command")
+        if cmd == 0x32:
+            require(length >= 24 and not seen, "invalid LC_BUILD_VERSION")
+            platform, minimum = struct.unpack_from("<II", data, pos + 8)
+            require(platform == 1 and 0 < minimum <= maximum[0] << 16 | maximum[1] << 8,
+                    "macOS deployment target exceeds package minimum")
+            seen = True
+        pos += length
+    require(seen and pos == end, "invalid macOS platform metadata")
 
 
 def verify(directory, version, create=False):
@@ -36,6 +58,11 @@ def verify(directory, version, create=False):
                 require(wheel.testzip() is None, name)
                 lib = "zlsx.dll" if "win_amd64" in name else "libzlsx.dylib" if "macosx" in name else "libzlsx.so"
                 require(wheel.getinfo("zlsx/" + lib).file_size > 0, name)
+                tag = name.removesuffix(".whl").split("-")[-1]
+                tags = wheel.read(f"py_zlsx-{version}.dist-info/WHEEL").decode().splitlines()
+                require(f"Tag: py3-none-{tag}" in tags, "wheel tag mismatch")
+                if "macosx" in name:
+                    check_mach(wheel.read("zlsx/" + lib), "arm64" in name)
                 metadata = wheel.read(f"py_zlsx-{version}.dist-info/METADATA").decode()
                 require(f"Version: {version}" in metadata.splitlines(), name)
             continue
@@ -46,6 +73,10 @@ def verify(directory, version, create=False):
         else:
             with tarfile.open(file) as archive:
                 files = {f.name for f in archive if f.isfile() and f.size}
+                if "darwin" in name:
+                    for part in ("bin/zlsx", "bin/zlsx-extract-images", "lib/libzlsx.dylib"):
+                        key = name.removesuffix(".tar.gz") + "/" + part
+                        check_mach(archive.extractfile(key).read(), "aarch64" in name)
         root = name.removesuffix(".tar.gz").removesuffix(".zip")
         ext = ".exe" if windows else ""
         for part in ["bin/zlsx"+ext, "bin/zlsx-extract-images"+ext, "include/zlsx.h",

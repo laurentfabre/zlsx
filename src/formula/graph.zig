@@ -1900,6 +1900,8 @@ fn bboxRanges(a: coords.Range, b: coords.Range) coords.Range {
 }
 
 const Capture = struct {
+    const Local = struct { name: []const u8, prev: ?*const Local };
+    local: ?*const Local = null,
     gpa: std.mem.Allocator,
     /// Dies with the AST it was parsed into. Nothing a capture *keeps*
     /// may be allocated here.
@@ -1959,6 +1961,8 @@ const Capture = struct {
                 if (try self.refTarget(i)) |t| try self.record(t);
             },
             .name => |n| {
+                var current = self.local;
+                while (current) |l| : (current = l.prev) if (std.ascii.eqlIgnoreCase(l.name, n.bare)) return;
                 const binding = try self.resolver.resolveName(self.sheet, n.raw);
                 switch (binding) {
                     .unresolved => {},
@@ -2001,6 +2005,23 @@ const Capture = struct {
                 try self.walk(n.target);
             },
             .call => |n| {
+                const fn_node = self.ast.node(n.callee);
+                if (fn_node == .name and std.ascii.eqlIgnoreCase(fn_node.name.bare, "LET")) {
+                    const args = self.ast.children(n.args);
+                    if (args.len < 3 or args.len % 2 == 0) return;
+                    const save = self.local;
+                    defer self.local = save;
+                    const locals = try self.gpa.alloc(Local, args.len / 2);
+                    defer self.gpa.free(locals);
+                    for (locals, 0..) |*l, k| {
+                        const key = self.ast.node(args[2 * k]);
+                        if (key != .name) return;
+                        try self.walk(args[2 * k + 1]);
+                        l.* = .{ .name = key.name.bare, .prev = self.local };
+                        self.local = l;
+                    }
+                    return self.walk(args[args.len - 1]);
+                }
                 try self.walk(n.callee);
                 // Every arm, including the ones evaluation will skip
                 // (§5.3a). A cell only a dead branch reads is still an

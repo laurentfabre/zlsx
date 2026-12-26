@@ -1,11 +1,23 @@
+import struct
 import tempfile
 import unittest
 from pathlib import Path
 
-from release_assets import UNIX, formula, verify
+from release_assets import UNIX, check_mach, formula, verify
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_macos_deployment_and_arch(self):
+        image = struct.pack("<14I", 0xfeedfacf, 0x100000c, 0, 6, 1, 24, 0, 0,
+                            0x32, 24, 1, 15 << 16, 0, 0)
+        check_mach(image, True)
+        with self.assertRaises(ValueError):
+            check_mach(image, True, (11, 0))
+        with self.assertRaises(ValueError):
+            check_mach(image, False)
+        with self.assertRaises(ValueError):
+            check_mach(image[:-1], True)
+
     def test_incomplete_release_never_gets_a_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)

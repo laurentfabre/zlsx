@@ -66,7 +66,7 @@ zlsx/
 zig build                            # default — builds CLI, zlsx-extract-images, libzlsx (.dylib + .a)
 zig build test                       # all unit + writer + unicode + nfc + formula + cli + c_abi + pkg + corpus
 zig build test-corpus                # corpus integration only
-zig build fuzz --fuzz                # coverage-guided fuzz (macOS on 0.16.0; Linux build-runner panics — see notes below)
+zig build fuzz --fuzz=10000          # bounded coverage-guided fuzzing
 zig build run -- <args>              # build + run the CLI
 zig build -Doptimize=ReleaseSafe     # production-shape build
 zig build -Dtarget=aarch64-linux-musl  # cross-compile (compile-only — execution requires QEMU)
@@ -132,7 +132,7 @@ When new ABI exports land but older `libzlsx` versions are still installed, `_ff
 
 ## Build / module quirks to know
 
-### Fuzz binaries — macOS on 0.16.0, Linux when upstream fixes the build runner
+### Fuzz binaries — macOS on 0.17.1, Linux when upstream fixes the build runner
 
 `zig build fuzz` runs one `-ffuzz` binary per fuzzed module — the two originals plus the formula-engine and byte-walker targets added since (`build.zig`, every `*_fuzz_tests` / `walker_fuzz`):
 
@@ -143,21 +143,16 @@ When new ABI exports land but older `libzlsx` versions are still installed, `_ff
 
 `pkg/workbook.zig` carries `std.testing.fuzz` blocks but is wired only as an ordinary test module, so they run as smoke tests, not coverage-guided; `pkg/drawings.zig` and `pkg/typed_parts/*` have no target at all (see `docs/plans/surface-matrix.md` §6).
 
-**Coverage-guided fuzzing works**, but only because `vendor/zig-test-runner/` exists.
+Use the stock Zig 0.17.1 test runner. Each fuzz executable filters for its own module to avoid simultaneous writers for a shared corpus.
 
-Zig 0.16.0 ships two bugs that make `-ffuzz` builds unusable out of the box: its own `lib/compiler/test_runner.zig` fails to compile (`writeStackTrace` receives a `*builtin.StackTrace` where a `*const debug.StackTrace` is required), and even once that is fixed the runner calls the fuzzer ABI during the test-discovery pass, when `fuzzer.test_i` is still `undefined` — segfaulting on every target that supplies a seed corpus. `vendor/zig-test-runner/` is upstream's runner with those two fixes patched in, wired into every `-ffuzz` binary (and only those) via `.test_runner` in `build.zig`. **Read `vendor/zig-test-runner/README.md` before touching it, and delete the whole directory as soon as a Zig release fuzzes without it.**
-
-The correct invocation is:
-
-```sh
-zig build fuzz --fuzz --webui=127.0.0.1:0
+```bash
+set -o pipefail
+mkdir -p .zig-cache/tmp
+zig build fuzz --fuzz=10000 -j4 --summary all 2>&1 | tee fuzz.log
+python3 scripts/ci/check_fuzz.py fuzz.log
 ```
 
-`fuzz` alone is the *step name*; `--fuzz` is the *flag* that enables coverage-guided mode, and omitting it makes the build runner panic on a null `fuzz_context`. A healthy session runs until killed, so wrap it in `timeout` — exit 124/143 means "ran the full session", not failure.
-
-Verified locally: a 100 s session completes with 226/226 tests and writes fuzzer state under `.zig-cache/v/`.
-
-Platform, 0.16.0: **macOS runs a full session cleanly** (the nightly is `macos-14`); on ubuntu-22.04 the *build runner* panics in `std/Build/Fuzz.zig addEntryPoint` while collecting coverage, which cannot be patched from here; Windows (shared-memory + COFF/PE debug info) is separately broken upstream. Linux x64 is the intended long-term home — switch back when a Zig release fixes the panic (`.github/workflows/fuzz-nightly.yml`, PLATFORM).
+The runner can exit successfully after a worker aborts. Check the log for actual executions, including all 20 roots.
 
 ### Three-module collision
 
@@ -253,7 +248,7 @@ Most tests live in the same file as the code under test, as `test "<name>" { ...
 `tests/xlsx_corpus.zig` and `tests/package_corpus.zig` walk every fixture in `tests/corpus/`. Run with `zig build test-corpus`. The corpus must be populated first — see `scripts/fetch_test_corpus.sh`.
 
 ### Layer 3: fuzz
-Built-in via `std.testing.fuzz(...)` inside a `test` block; run with `zig build fuzz --fuzz` (macOS on 0.16.0 — see "Fuzz binaries" above). A `std.testing.fuzz` block is only coverage-guided when its module is wired as a `-ffuzz` binary in `build.zig`; elsewhere it runs as a smoke test. Use on parsers, deserializers, anything that takes untrusted input.
+Built-in via `std.testing.fuzz(...)` inside a `test` block; run with `zig build fuzz --fuzz` (macOS on 0.17.1 — see "Fuzz binaries" above). A `std.testing.fuzz` block is only coverage-guided when its module is wired as a `-ffuzz` binary in `build.zig`; elsewhere it runs as a smoke test. Use on parsers, deserializers, anything that takes untrusted input.
 
 ### Layer 4: Python binding
 `bindings/python/tests/test_basic.py` exercises the C ABI through ctypes. Add a feature-probe + skip when introducing a new ABI export.

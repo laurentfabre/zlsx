@@ -2706,12 +2706,8 @@ pub const Workbook = struct {
             },
         };
 
-        // Standalone eval draws nothing: no v1 volatile function is
-        // reachable from a cache-based read, and a draw source that
-        // produced numbers would make the same call answer differently
-        // twice. A run that reaches one trips the assertion rather than
-        // inventing a value.
-        var draws = engine.eval.DrawSource.constant(&unreachable_draw);
+        // A standalone target has a separate callsite namespace.
+        var draws = if (opts.draws) |d| engine.eval.DrawSource{ .ctx = d.ctx, .draw_fn = d.draw_fn } else engine.eval.DrawSource.constant(&unreachable_draw);
         var resolution: engine.NameResolution = .{ .table = &model.symbols, .gpa = allocator };
 
         var evaluator = engine.eval.Evaluator.init(a, model.evalEnv(), .{
@@ -2789,8 +2785,9 @@ pub const Workbook = struct {
         allocator: Allocator,
         sheet_index: u32,
         formula: []const u8,
-        opts: EvaluateOptions,
+        input_opts: EvaluateOptions,
     ) Error!EvaluateResult {
+        var opts = input_opts;
         if (sheet_index >= self.worksheets.len) return Error.SheetNotFound;
 
         var model = switch (try WorkbookEnv.build(allocator, self, .{
@@ -2800,6 +2797,11 @@ pub const Workbook = struct {
         })) {
             .ok => |m| m,
             .refused => |r| return .{ .refused = r },
+        };
+        opts.date_system = model.calc.date_system;
+        opts.text_compat = switch (model.calc.text_compat) {
+            .v1 => .cv1,
+            .v2 => .cv2,
         };
         defer model.deinit();
 
@@ -2858,6 +2860,16 @@ pub const Workbook = struct {
             .array_formula = opts.array_formula,
         }, target_ast);
 
+        // A runtime target can resolve a formula absent from static edges.
+        // Conservatively recalculate all stored formulas in this case.
+        const selection: engine.graph.Roots = for (target_ast.nodes) |node| {
+            if (node == .binary and node.binary.op == .range and
+                (target_ast.node(node.binary.lhs) != .ref_cell or target_ast.node(node.binary.rhs) != .ref_cell))
+                break .{ .cells = input.cells };
+            if (node == .name and (std.ascii.eqlIgnoreCase(node.name.bare, "INDIRECT") or
+                std.ascii.eqlIgnoreCase(node.name.bare, "OFFSET"))) break .{ .cells = input.cells };
+        } else .{ .keys = roots };
+
         var counters: engine.graph.WorkCounters = .{ .limits = opts.work_limits };
         // Planned here as well as inside the engine, and the duplication
         // is deliberate: this call is where a cycle with iteration off
@@ -2865,7 +2877,7 @@ pub const Workbook = struct {
         // the answer §5.6c still requires. It is also the §9 charge
         // site — the engine re-plans once per §5.6e pass and does not
         // charge, because it charges per evaluation instead.
-        switch (try engine.graph.plan(g, allocator, a, .{ .keys = roots }, &counters, .{
+        switch (try engine.graph.plan(g, allocator, a, selection, &counters, .{
             .iterating = model.calc.iterate,
         })) {
             .ok => {},
@@ -2886,6 +2898,10 @@ pub const Workbook = struct {
         };
         var schedule: engine.draws.Schedule = .{};
         defer schedule.deinit(allocator);
+        var draws = if (opts.draws) |d| d.* else engine.eval.DrawSource.constant(&unreachable_draw);
+        draws.schedule = &schedule;
+        draws.gpa = allocator;
+        driver.opts.draws = &draws;
 
         g_owned = false;
         const run = try engine.iterate.run(allocator, g, driver.host(), .{
@@ -2901,7 +2917,7 @@ pub const Workbook = struct {
             // dynamic reference reaches cells no static walk found, and
             // the closure that did not contain them before the rebuild
             // has to contain them after it.
-            .closure = .{ .roots = .{ .keys = roots }, .iterating = model.calc.iterate },
+            .closure = .{ .roots = selection, .iterating = model.calc.iterate },
             .rebuild = .{ .input = input, .resolver = bridge.resolver() },
         });
         switch (run) {
@@ -3137,7 +3153,7 @@ pub const Workbook = struct {
         opts: EvaluateOptions,
     ) Error!OneValue {
         _ = self;
-        var draws = engine.eval.DrawSource.constant(&unreachable_draw);
+        var draws = if (opts.draws) |d| engine.eval.DrawSource{ .ctx = d.ctx, .draw_fn = d.draw_fn } else engine.eval.DrawSource.constant(&unreachable_draw);
         var resolution: engine.NameResolution = .{ .table = &model.symbols, .gpa = model.allocator };
         var evaluator = engine.eval.Evaluator.init(a, model.evalEnv(), .{
             .current_sheet = engine.env.SheetIndex.fromInt(sheet_index),
@@ -3148,6 +3164,11 @@ pub const Workbook = struct {
             .site = opts.site,
             .names = resolution.resolver(),
             .array_formula = opts.array_formula,
+            .now_utc_ms = opts.now_utc_ms,
+            .utc_offset_min = opts.utc_offset_min,
+            .platform_profile = opts.platform_profile,
+            .date_system = opts.date_system,
+            .text_compat = opts.text_compat,
             .limits = opts.parse_limits,
         });
         defer evaluator.deinit();

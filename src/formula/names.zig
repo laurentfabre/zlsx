@@ -1520,11 +1520,11 @@ test "name bodies: a body that will not parse is the expansion's refusal, not th
     try testing.expect((try bodyRefusal(testing.allocator, "((")) == null);
 }
 
-test "name bodies: LAMBDA and LET refuse through the registry, not a second rule" {
+test "name bodies: LAMBDA refuses through the registry, not a second rule" {
     // §5.9 refuses both through v1. They are unregistered calls, so the
     // call-position order already answers — inventing a name-level rule
     // would be a second statement of one refusal.
-    for ([_][]const u8{ "LAMBDA", "LET", "_xlfn.LAMBDA" }) |name| {
+    for ([_][]const u8{ "LAMBDA", "_xlfn.LAMBDA" }) |name| {
         try testing.expect(resolveCall(name, &parser.call_resolution_order, null) == .unsupported);
     }
 }

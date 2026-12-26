@@ -306,7 +306,7 @@ pub const PublishedScalar = union(enum) {
 pub fn publish(v: ScalarValue, fidelity: Fidelity) PublishedScalar {
     return switch (v) {
         .blank => .{ .number = 0 },
-        .number => |n| .{ .number = normalizeResult(n, FpRules.of(fidelity)) },
+        .number => |n| .{ .number = if (n == 0 and fidelity == .excel) 0 else n },
         .text => |t| .{ .text = t },
         .boolean => |b| .{ .boolean = b },
         .err => |e| .{ .err = e },
@@ -360,7 +360,7 @@ pub const Matrix = struct {
 
     pub fn init(allocator: std.mem.Allocator, rows: u32, cols: u32) MatrixError!Matrix {
         if (rows == 0 or cols == 0) return error.EmptyMatrix;
-        const n = @as(usize, rows) * @as(usize, cols);
+        const n = std.math.mul(usize, rows, cols) catch return error.TooManyCells;
         if (n > max_matrix_cells) return error.TooManyCells;
         const cells = try allocator.alloc(ScalarValue, n);
         @memset(cells, .blank);
@@ -1908,12 +1908,12 @@ test "oracle: the rule tables reproduce every value-layer manifest cell" {
     try testing.expectEqual(@as(usize, 3), lo.skipped_adapter);
 }
 
-test "Excel flushes subnormal results and IEEE preserves gradual underflow" {
+test "Excel flushes arithmetic underflow but preserves function-specific publication" {
     const min = std.math.floatMin(f64);
     try testing.expectEqual(@as(u64, 0), bits(divide(excel_fp_rules_v1, 1e-307, 1e11).number));
     try testing.expectEqual(@as(u64, 0), bits(multiply(excel_fp_rules_v1, -min, 0.5).number));
     try testing.expectEqual(min, arithmetic(excel_fp_rules_v1, min).number);
-    try testing.expectEqual(@as(u64, 0), bits(publish(.{ .number = 5e-324 }, .excel).number));
+    try testing.expectEqual(@as(u64, 1), bits(publish(.{ .number = 5e-324 }, .excel).number));
     try testing.expectEqual(@as(u64, 0x316A2), bits(divide(ieee_fp_rules_v1, 1e-308, 1e10).number));
     try testing.expectEqual(@as(u64, 1), bits(publish(.{ .number = 5e-324 }, .ieee).number));
 }

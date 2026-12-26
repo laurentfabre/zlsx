@@ -1479,7 +1479,20 @@ pub const Book = struct {
     /// lazy path populates `sheet_data` and the per-sheet side indices
     /// on first call. Rows itself still only borrows from the book.
     pub fn rows(self: *Book, sheet: Sheet, allocator: Allocator) !Rows {
-        const xml = try self.ensureSheetLoaded(sheet.path);
+        return self.rowsForXml(try self.ensureSheetLoaded(sheet.path), allocator);
+    }
+
+    /// CLI-only sequential iterator. Do not interleave other archive reads.
+    pub fn sequentialRows(self: *Book, sheet: Sheet, allocator: Allocator) !Rows {
+        if (self.sheet_data.contains(sheet.path)) return self.rows(sheet, allocator);
+        const ar = self.archive orelse return error.ArchiveClosed;
+        const entry = ar.sheet_offsets.get(sheet.path) orelse return error.MissingSheet;
+        var it = self.rowsForXml("", allocator);
+        it.source_stream = try RowStream.create(allocator, ar, entry);
+        return it;
+    }
+
+    fn rowsForXml(self: *Book, xml: []const u8, allocator: Allocator) Rows {
         return .{
             .xml = xml,
             .pos = 0,
@@ -1650,7 +1663,83 @@ pub fn recoverRowFromFirstCell(xml: []const u8, row_body_start: usize) ?u32 {
 
 // ─── Rows iterator ───────────────────────────────────────────────────
 
+/// A single active worksheet borrows the lazy archive reader until deinit.
+/// Hand only complete rows to Rows.next; retain formula state across windows.
+const RowStream = struct {
+    compressed: std.Io.Reader.Limited = undefined,
+    compressed_buf: [8192]u8 = undefined,
+    window: [std.compress.flate.max_window_len]u8 = undefined,
+    inflater: std.compress.flate.Decompress = undefined,
+    input: *std.Io.Reader = undefined,
+    remaining: u64,
+    buf: std.ArrayList(u8) = .empty,
+    consumed: usize = 0,
+
+    fn create(a: std.mem.Allocator, archive: *ZipArchive, entry: ZipArchive.Entry) !*RowStream {
+        try control.decompress_limits.checkPart(entry.compressed_size, entry.uncompressed_size);
+        const stream = &archive.reader;
+        try stream.seekTo(entry.file_offset);
+        const local = stream.interface.takeStruct(std.zip.LocalFileHeader, .little) catch return error.BadZip;
+        if (!std.mem.eql(u8, &local.signature, &std.zip.local_file_header_sig)) return error.BadZip;
+        const skip = @as(u64, @sizeOf(std.zip.LocalFileHeader)) + local.filename_len + local.extra_len;
+        try stream.seekTo(std.math.add(u64, entry.file_offset, skip) catch return error.BadZip);
+        const s = try a.create(RowStream);
+        errdefer a.destroy(s);
+        s.* = .{ .remaining = entry.uncompressed_size };
+        s.compressed = stream.interface.limited(.limited64(entry.compressed_size), &s.compressed_buf);
+        switch (entry.compression_method) {
+            .store => {
+                if (entry.compressed_size != entry.uncompressed_size) return error.BadZip;
+                s.input = &s.compressed.interface;
+            },
+            .deflate => {
+                s.inflater = .init(&s.compressed.interface, .raw, &s.window);
+                s.input = &s.inflater.reader;
+            },
+            else => return error.UnsupportedCompression,
+        }
+        return s;
+    }
+
+    fn refill(s: *RowStream, a: std.mem.Allocator) ![]const u8 {
+        const rest = s.buf.items[s.consumed..];
+        std.mem.copyForwards(u8, s.buf.items[0..rest.len], rest);
+        s.buf.items.len = rest.len;
+        s.consumed = 0;
+        while (s.remaining > 0) {
+            const n: usize = @intCast(@min(s.remaining, 128 * 1024));
+            const start = s.buf.items.len;
+            // Bound even a single pathological row or a rowless XML part.
+            if (start + n > 16 * 1024 * 1024) return error.WorksheetWindowLimit;
+            try s.buf.resize(a, start + n);
+            var w = std.Io.Writer.fixed(s.buf.items[start..]);
+            s.input.streamExact64(&w, n) catch return error.BadZip;
+            s.remaining -= n;
+            if (s.remaining == 0) break;
+            const scan = start -| 5;
+            if (std.mem.lastIndexOf(u8, s.buf.items[scan..], "</row>")) |end| {
+                s.consumed = scan + end + 6;
+                return s.buf.items[0..s.consumed];
+            }
+            // A run of style-only rows can have no explicit closing tag.
+            var pos: usize = 0;
+            while (findTagOpen(s.buf.items, pos, "row")) |tag| {
+                const attrs = std.mem.trimEnd(u8, s.buf.items[tag.start .. tag.after_open - 1], " \t\n\r");
+                if (!std.mem.endsWith(u8, attrs, "/")) break;
+                pos = tag.after_open;
+            }
+            if (pos != 0) {
+                s.consumed = pos;
+                return s.buf.items[0..pos];
+            }
+        }
+        s.consumed = s.buf.items.len;
+        return s.buf.items;
+    }
+};
+
 pub const Rows = struct {
+    source_stream: ?*RowStream = null,
     xml: []const u8,
     pos: usize,
     shared_strings: []const []const u8,
@@ -1784,6 +1873,10 @@ pub const Rows = struct {
     next_implicit_col: u32 = 0,
 
     pub fn deinit(self: *Rows) void {
+        if (self.source_stream) |s| {
+            s.buf.deinit(self.allocator);
+            self.allocator.destroy(s);
+        }
         self.arena.deinit();
         self.row_cells.deinit(self.allocator);
         self.row_styles.deinit(self.allocator);
@@ -1910,7 +2003,14 @@ pub const Rows = struct {
         // out of scope.
         _ = self.arena.reset(.retain_capacity);
 
-        while (findTagOpen(self.xml, self.pos, "row")) |row_start| {
+        while (true) {
+            const row_start = findTagOpen(self.xml, self.pos, "row") orelse {
+                const s = self.source_stream orelse return null;
+                if (s.remaining == 0) return null;
+                self.xml = try s.refill(self.allocator);
+                self.pos = 0;
+                continue;
+            };
             // The `r` attribute on <row> is optional per the OOXML
             // spec; parse it when present, fall back to a 1-based
             // yield counter when absent.
@@ -1971,7 +2071,6 @@ pub const Rows = struct {
             try self.consumeRow();
             return self.row_cells.items;
         }
-        return null;
     }
 
     /// Does the sheet contain a construct whose state spans rows?
@@ -2027,7 +2126,7 @@ pub const Rows = struct {
     pub fn skipRows(self: *Rows, n: usize) !usize {
         if (n == 0) return 0;
 
-        if (self.hasFormulaSpreads()) {
+        if (self.source_stream != null or self.hasFormulaSpreads()) {
             var decoded: usize = 0;
             while (decoded < n) : (decoded += 1) {
                 if ((try self.next()) == null) break;
@@ -8900,4 +8999,33 @@ test "skipRows does not confuse rowBreaks for a row" {
     var rows = testRows(std.testing.allocator, &.{}, xml);
     defer rows.deinit();
     try std.testing.expectEqual(@as(usize, 1), try rows.skipRows(4));
+}
+
+test "sequential worksheet skip and decode cross multiple inflate windows" {
+    const a = std.testing.allocator;
+    var threaded: std.Io.Threaded = .init(a, .{});
+    defer threaded.deinit();
+    const io = threaded.io();
+    var tt = TestTmp.init();
+    defer tt.deinit();
+    const path = try tt.path(a, io, "stream.xlsx");
+    defer a.free(path);
+    {
+        const writer = @import("writer.zig");
+        var w = writer.Writer.init(a);
+        defer w.deinit();
+        var sheet = try w.addSheet("Data");
+        for (0..6000) |i| try sheet.writeRow(&.{ .{ .number = @floatFromInt(i) }, .{ .string = "persist across buffer boundaries" } });
+        try w.save(io, path);
+    }
+    var book = try Book.openLazy(a, io, path);
+    defer book.deinit();
+    var rows = try book.sequentialRows(book.sheets[0], a);
+    defer rows.deinit();
+    try std.testing.expectEqual(@as(usize, 5999), try rows.skipRows(5999));
+    const cells = (try rows.next()).?;
+    try std.testing.expectEqual(@as(u32, 6000), rows.currentRowNumber());
+    try std.testing.expectEqualStrings("persist across buffer boundaries", cells[1].string);
+    try std.testing.expect(try rows.next() == null);
+    try std.testing.expectEqual(@as(usize, 0), book.sheet_data.count());
 }

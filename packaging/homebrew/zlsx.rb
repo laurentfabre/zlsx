@@ -30,6 +30,7 @@ class Zlsx < Formula
   license :cannot_represent
 
   on_macos do
+    depends_on macos: :sequoia
     if Hardware::CPU.arm?
       url "https://github.com/laurentfabre/zlsx/releases/download/v#{version}/zlsx-#{version}-aarch64-apple-darwin.tar.gz"
       sha256 "174fb88053ec3a6fce17cbf4541cd05c99578483b9ee8c5856613e925ed6cbe7"

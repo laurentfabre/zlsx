@@ -138,6 +138,7 @@ pub const Error = error{
     ZipBombSuspected,
     UnsupportedCompression,
     Zip64NotSupported,
+    SignedPackageMutation,
     EncryptedNotSupported,
     SplitArchiveNotSupported,
     DataDescriptorNotSupported,
@@ -1221,6 +1222,17 @@ pub const PartStore = struct {
         return self.saveCommitted(io, path, poller, .none);
     }
 
+    fn checkSignatures(self: *const PartStore) Error!void {
+        if (!self.hasUnsavedChanges()) return;
+        for (self.rels("")) |rel| {
+            if (std.mem.endsWith(u8, rel.type, "/digital-signature/origin")) return Error.SignedPackageMutation;
+        }
+        for (self.parts) |part_entry| {
+            if (std.ascii.startsWithIgnoreCase(part_entry.name, "_xmlsignatures/"))
+                return Error.SignedPackageMutation;
+        }
+    }
+
     /// `saveControlled` with §5.7.9's swap point exposed (M5d2).
     ///
     /// `hook` runs after the rename has committed and before the
@@ -1237,6 +1249,7 @@ pub const PartStore = struct {
         poller: Poller,
         hook: CommitHook,
     ) !Commit {
+        try self.checkSignatures();
         try self.materializeOverrides(poller);
         try self.checkArchiveBounds();
 
@@ -1273,6 +1286,7 @@ pub const PartStore = struct {
     /// caller's view of it untouched. The returned bytes are the
     /// caller's, freed with `allocator`.
     pub fn saveToOwnedBuffer(self: *PartStore, allocator: std.mem.Allocator, poller: Poller) ![]u8 {
+        try self.checkSignatures();
         try self.materializeOverrides(poller);
         try self.checkArchiveBounds();
         try poller.check();
@@ -5358,4 +5372,29 @@ test "descriptor metadata must match its central entry and local flags" {
         defer raw[offset] ^= 8;
         try std.testing.expectError(error.BadZip, PartStore.openBuffer(a, threaded.io(), raw));
     }
+}
+
+test "store preserves opaque macro, pivot and external link payloads and refuses signed edits" {
+    const a = std.testing.allocator;
+    var threaded: std.Io.Threaded = .init(a, .{});
+    defer threaded.deinit();
+    const io = threaded.io();
+    var store = try PartStore.open(a, io, "tests/corpus/openpyxl_chart.xlsx");
+    defer store.deinit();
+    const names = [_][]const u8{ "xl/vbaProject.bin", "xl/pivotCache/pivotCacheRecords1.xml", "xl/externalLinks/externalLink1.xml" };
+    for (names) |name| try store.addPart(name, "application/octet-stream", "opaque-test-payload");
+    const bytes = try store.saveToOwnedBuffer(a, .none);
+    defer a.free(bytes);
+    var modified = try PartStore.openBuffer(a, io, bytes);
+    defer modified.deinit();
+    try modified.addPart("xl/test.xml", "application/xml", "<test/>");
+    const saved = try modified.saveToOwnedBuffer(a, .none);
+    defer a.free(saved);
+    var result = try PartStore.openBuffer(a, io, saved);
+    defer result.deinit();
+    for (names) |name| try std.testing.expectEqualStrings("opaque-test-payload", (try result.part(name)).?.bytes);
+    const chart = "xl/charts/chart1.xml";
+    try std.testing.expectEqualSlices(u8, (try store.part(chart)).?.bytes, (try result.part(chart)).?.bytes);
+    try result.addPart("_xmlsignatures/sig1.xml", "application/xml", "<Signature/>");
+    try std.testing.expectError(error.SignedPackageMutation, result.saveToOwnedBuffer(a, .none));
 }

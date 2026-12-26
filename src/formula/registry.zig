@@ -6,7 +6,7 @@
 //! thing.
 //!
 //! **The inventory** (`function_inventory_v1.tsv`) is *committed data*:
-//! 175 frozen v1 function names, each tagged with the ladder row that
+//! 183 frozen v1 function names, each tagged with the ladder row that
 //! ships it. It is the authoritative count source — every F-batch PR
 //! regenerates its number from this file rather than from prose, so the
 //! ladder's counts and the implementation cannot drift apart without a
@@ -262,6 +262,7 @@ pub const Volatility = enum {
 /// means holding an AST index rather than a value.
 pub const Form = enum {
     plain,
+    let_form,
     if_form,
     choose_form,
     iferror_form,
@@ -530,6 +531,14 @@ pub const functions = [_]Function{
         .impl = fnPower,
     },
     .{
+        .name = "SIN",
+        .arity = .{ .min = 1, .max = 1, .fixed = &eager1, .rest = &none_l },
+        .coercion = .{ .fixed = &num1, .rest = &none_c },
+        .volatility = .stable,
+        .propagation = .propagate,
+        .impl = fnSin,
+    },
+    .{
         .name = "EXP",
         .arity = .{ .min = 1, .max = 1, .fixed = &eager1, .rest = &none_l },
         .coercion = .{ .fixed = &num1, .rest = &none_c },
@@ -703,6 +712,59 @@ pub const functions = [_]Function{
     },
 
     // ── aggregates: the three-way COUNT split §5.3c names by hand ──
+    .{
+        .name = "PRODUCT",
+        .arity = .{ .min = 1, .max = null, .fixed = &none_l, .rest = &eager1 },
+        .coercion = .{ .fixed = &none_c, .rest = &[_]CoercionClass{.aggregate} },
+        .volatility = .stable,
+        .propagation = .propagate,
+        .impl = fnProduct,
+    },
+    .{
+        .name = "TAKE",
+        .arity = .{ .min = 2, .max = 3, .fixed = &none_l, .rest = &eager1 },
+        .coercion = .{ .fixed = &none_c, .rest = &[_]CoercionClass{.aggregate} },
+        .volatility = .stable,
+        .propagation = .propagate,
+        .da_aware = true,
+        .impl = fnTake,
+    },
+    .{
+        .name = "DROP",
+        .arity = .{ .min = 2, .max = 3, .fixed = &none_l, .rest = &eager1 },
+        .coercion = .{ .fixed = &none_c, .rest = &[_]CoercionClass{.aggregate} },
+        .volatility = .stable,
+        .propagation = .propagate,
+        .da_aware = true,
+        .impl = fnDrop,
+    },
+    .{
+        .name = "CHOOSECOLS",
+        .arity = .{ .min = 2, .max = null, .fixed = &none_l, .rest = &eager1 },
+        .coercion = .{ .fixed = &none_c, .rest = &[_]CoercionClass{.aggregate} },
+        .volatility = .stable,
+        .propagation = .propagate,
+        .da_aware = true,
+        .impl = fnChoosecols,
+    },
+    .{
+        .name = "HSTACK",
+        .arity = .{ .min = 1, .max = null, .fixed = &none_l, .rest = &eager1 },
+        .coercion = .{ .fixed = &none_c, .rest = &[_]CoercionClass{.aggregate} },
+        .volatility = .stable,
+        .propagation = .propagate,
+        .da_aware = true,
+        .impl = fnHstack,
+    },
+    .{
+        .name = "VSTACK",
+        .arity = .{ .min = 1, .max = null, .fixed = &none_l, .rest = &eager1 },
+        .coercion = .{ .fixed = &none_c, .rest = &[_]CoercionClass{.aggregate} },
+        .volatility = .stable,
+        .propagation = .propagate,
+        .da_aware = true,
+        .impl = fnVstack,
+    },
     .{
         .name = "SUM",
         .arity = .{ .min = 1, .max = null, .fixed = &none_l, .rest = &eager1 },
@@ -1619,6 +1681,14 @@ pub const functions = [_]Function{
     // ── the lazy forms. No `impl`: deferring an arm means holding an
     //    AST index, which only the evaluator has. ──
     .{
+        .name = "LET",
+        .arity = .{ .min = 3, .max = null, .fixed = &none_l, .rest = &lazy1 },
+        .coercion = .{ .fixed = &none_c, .rest = &[_]CoercionClass{.lazy_any} },
+        .volatility = .stable,
+        .propagation = .observe,
+        .form = .let_form,
+    },
+    .{
         .name = "IF",
         .arity = .{ .min = 2, .max = 3, .fixed = &[_]Laziness{ .eager, .lazy, .lazy }, .rest = &none_l },
         .coercion = .{
@@ -2465,21 +2535,18 @@ fn fnTrunc(ctx: CallCtx, args: []const Value) FnError!Value {
 }
 
 fn fnMod(ctx: CallCtx, args: []const Value) FnError!Value {
-    _ = ctx;
     const n = numArg(args, 0);
     const d = numArg(args, 1);
     // Excel's answer for a zero divisor, and the reason this is not
     // `@mod`: that builtin has no defined result here.
     if (d == 0) return Value.err(.div0);
-    // §5.4's N4 names MOD's **sign** rule as a per-function quirk, and
-    // names only that: the result takes the DIVISOR's sign, so
-    // `MOD(-5,3)` is 1 and `MOD(5,-3)` is -1. That is floored modulus,
-    // written out rather than delegated so the overflow stays visible —
-    // an extreme ratio sends `d · floor(n/d)` to infinity, and N4a
-    // answers `#NUM!`. The quotient is deliberately NOT read through
-    // `decimalView`: N4 scopes MOD's quirk to the sign, and widening it
-    // here would be inventing an Excel behaviour no manifest recorded.
-    return arith(n - d * @floor(n / d));
+    // A rounded quotient can lose the entire remainder. Excel for Mac
+    // preserves it, even at 1e-160, but returns #NUM! for a nonzero
+    // subnormal result. Adjust a truncated remainder to the divisor sign.
+    const raw = @rem(n, d);
+    const rem = if (raw != 0 and (raw < 0) != (d < 0)) raw + d else raw;
+    if (!ctx.rules().preserve_subnormals and rem != 0 and @abs(rem) < std.math.floatMin(f64)) return Value.err(.num);
+    return arith(rem);
 }
 
 fn fnPower(ctx: CallCtx, args: []const Value) FnError!Value {
@@ -2489,9 +2556,8 @@ fn fnPower(ctx: CallCtx, args: []const Value) FnError!Value {
 
 fn fnExp(ctx: CallCtx, args: []const Value) FnError!Value {
     _ = ctx;
-    // `EXP(1000)` overflows, and `#NUM!` is reached through
-    // `fromArithmetic` rather than through a magnitude test — the
-    // boundary is the representation's, not a guessed one.
+    // Unlike POWER, native Excel retains subnormal EXP results even
+    // across cell references. Normalize at the operation, not on output.
     return arith(@exp(numArg(args, 0)));
 }
 
@@ -2742,9 +2808,17 @@ fn visitArgs(ctx: CallCtx, args: []const Value, acc: anytype) FnError!void {
 }
 
 fn fnSum(ctx: CallCtx, args: []const Value) FnError!Value {
+    return foldNumbers(ctx, args, false);
+}
+fn fnProduct(ctx: CallCtx, args: []const Value) FnError!Value {
+    return foldNumbers(ctx, args, true);
+}
+fn foldNumbers(ctx: CallCtx, args: []const Value, product: bool) FnError!Value {
     const Acc = struct {
         ctx: CallCtx,
         total: f64 = 0,
+        product: bool,
+        seen: bool = false,
         failed: ?value.ScalarValue = null,
 
         fn visit(self: *@This(), s: value.ScalarValue, via_range: bool) FnError!bool {
@@ -2768,7 +2842,7 @@ fn fnSum(ctx: CallCtx, args: []const Value) FnError!Value {
                 },
                 .locale_refusal => return error.LocaleSensitiveInput,
             };
-            const r = value.addSub(self.ctx.rules(), self.total, n, .add);
+            const r = if (self.product) value.multiply(self.ctx.rules(), if (self.seen) self.total else 1, n) else value.addSub(self.ctx.rules(), self.total, n, .add);
             if (r == .err) {
                 // An overflowing running total is `#NUM!`, and it stops
                 // the fold rather than saturating quietly.
@@ -2776,13 +2850,124 @@ fn fnSum(ctx: CallCtx, args: []const Value) FnError!Value {
                 return false;
             }
             self.total = r.number;
+            self.seen = true;
             return true;
         }
     };
-    var acc: Acc = .{ .ctx = ctx };
+    var acc: Acc = .{ .ctx = ctx, .product = product };
     try visitArgs(ctx, args, &acc);
     if (acc.failed) |f| return .{ .scalar = f };
     return .{ .scalar = value.ScalarValue.fromArithmetic(acc.total) };
+}
+
+fn fnSin(ctx: CallCtx, args: []const Value) FnError!Value {
+    return .{ .scalar = value.arithmetic(ctx.rules(), @sin(numArg(args, 0))) };
+}
+
+fn fnVstack(ctx: CallCtx, args: []const Value) FnError!Value {
+    return stack(ctx, args, true);
+}
+fn fnHstack(ctx: CallCtx, args: []const Value) FnError!Value {
+    return stack(ctx, args, false);
+}
+
+fn gridShape(arg: Value) ?value.Shape {
+    return switch (arg) {
+        .array => |m| .{ .rows = m.rows, .cols = m.cols },
+        .reference => |r| blk: {
+            const shape = (r.single() orelse return null).shape();
+            break :blk .{ .rows = shape.rows, .cols = shape.cols };
+        },
+        else => .{ .rows = 1, .cols = 1 },
+    };
+}
+
+fn stack(ctx: CallCtx, args: []const Value, vertical: bool) FnError!Value {
+    var height: u32 = 0;
+    var width: u32 = 0;
+    for (args) |arg| {
+        const g = gridShape(arg) orelse return Value.err(.value);
+        height = if (vertical) try checkedExtent(height, g.rows) else @max(height, g.rows);
+        width = if (vertical) @max(width, g.cols) else try checkedExtent(width, g.cols);
+    }
+    var out = try ctx.ev.newMatrix(height, width);
+    var offset: u32 = 0;
+    for (args) |arg| {
+        const g = (try gridOf(ctx, arg)) orelse return Value.err(.value);
+        var r: u32 = 0;
+        while (r < (if (vertical) g.rows else height)) : (r += 1) {
+            var c: u32 = 0;
+            while (c < (if (vertical) width else g.cols)) : (c += 1) {
+                const x = if (r < g.rows and c < g.cols) gridCell(g, r, c) else Value.err(.na).scalar;
+                out.set(if (vertical) offset + r else r, if (vertical) c else offset + c, x);
+            }
+        }
+        offset += if (vertical) g.rows else g.cols;
+    }
+    return .{ .array = out };
+}
+
+fn checkedExtent(a: u32, b: u32) FnError!u32 {
+    return std.math.add(u32, a, b) catch return error.LimitExceeded;
+}
+
+fn gridCell(g: Grid, r: u32, c: u32) value.ScalarValue {
+    const x = g.at(r, c);
+    return if (x == .blank) .{ .number = 0 } else x;
+}
+
+fn axisArg(ctx: CallCtx, arg: Value) FnError!?i64 {
+    const shape = gridShape(arg) orelse return null;
+    if (shape.cols != 1 or shape.rows != 1) return null;
+    const g = (try gridOf(ctx, arg)) orelse return null;
+    if (g.cols != 1 or g.rows != 1) return null;
+    return truncArg(.{ .scalar = g.at(0, 0) });
+}
+
+const AxisSlice = struct { start: u32 = 0, len: u32 };
+fn axisSlice(size: u32, n: i64, drop: bool) AxisSlice {
+    const k: u32 = @intCast(@min(@abs(n), size));
+    if (drop) return .{ .start = if (n < 0) 0 else k, .len = size - k };
+    return .{ .start = if (n < 0) size - k else 0, .len = k };
+}
+
+fn fnTake(ctx: CallCtx, args: []const Value) FnError!Value {
+    return sliceGrid(ctx, args, false);
+}
+fn fnDrop(ctx: CallCtx, args: []const Value) FnError!Value {
+    return sliceGrid(ctx, args, true);
+}
+fn sliceGrid(ctx: CallCtx, args: []const Value, drop: bool) FnError!Value {
+    const g = (try gridOf(ctx, args[0])) orelse return Value.err(.value);
+    var axes = [_]AxisSlice{ .{ .len = g.rows }, .{ .len = g.cols } };
+    for (args[1..], 0..) |arg, i| {
+        if (arg == .missing_arg) continue;
+        if (arg == .scalar and arg.scalar == .err) return arg;
+        const n = (try axisArg(ctx, arg)) orelse return Value.err(.value);
+        axes[i] = axisSlice(axes[i].len, n, drop);
+    }
+    if (axes[0].len == 0 or axes[1].len == 0) return error.EmptyMatrix;
+    var out = try ctx.ev.newMatrix(axes[0].len, axes[1].len);
+    var r: u32 = 0;
+    while (r < out.rows) : (r += 1) {
+        var c: u32 = 0;
+        while (c < out.cols) : (c += 1) out.set(r, c, gridCell(g, axes[0].start + r, axes[1].start + c));
+    }
+    return .{ .array = out };
+}
+
+fn fnChoosecols(ctx: CallCtx, args: []const Value) FnError!Value {
+    const g = (try gridOf(ctx, args[0])) orelse return Value.err(.value);
+    var out = try ctx.ev.newMatrix(g.rows, @intCast(args.len - 1));
+    for (args[1..], 0..) |arg, i| {
+        if (arg == .scalar and arg.scalar == .err) return arg;
+        const n = (try axisArg(ctx, arg)) orelse return Value.err(.value);
+        if (n == 0 or @abs(n) > g.cols) return Value.err(.value);
+        const col: u32 = @intCast(if (n < 0) @as(i64, g.cols) + n else n - 1);
+        var r: u32 = 0;
+        while (r < g.rows) : (r += 1) out.set(r, @intCast(i), gridCell(g, r, col));
+    }
+    return .{ .array = out };
 }
 
 fn fnCount(ctx: CallCtx, args: []const Value) FnError!Value {
@@ -3582,7 +3767,7 @@ fn gridOf(ctx: CallCtx, v: Value) FnError!?Grid {
         .reference => |r| {
             const area = r.single() orelse return null;
             const shape = area.shape();
-            var m = try value.Matrix.init(ctx.arena(), shape.rows, shape.cols);
+            var m = try ctx.ev.newMatrix(shape.rows, shape.cols);
             var it = try ctx.ev.readRange(area);
             while (try it.next()) |e| {
                 m.set(
@@ -4204,7 +4389,7 @@ fn truncArg(v: Value) ?i64 {
 pub const inventory_v1 = @embedFile("function_inventory_v1.tsv");
 
 /// Frozen at M3a2. Asserted against the file, so the two cannot drift.
-pub const inventory_count: usize = 175;
+pub const inventory_count: usize = 183;
 
 pub const InventoryEntry = struct {
     name: []const u8,
@@ -5904,7 +6089,7 @@ fn fnSequence(ctx: CallCtx, args: []const Value) FnError!Value {
         // element (r,c) does not depend on the walk that reached it —
         // and a non-finite element is that element's `#NUM!`, not the
         // rectangle's.
-        cell.* = value.ScalarValue.fromArithmetic(start + @as(f64, @floatFromInt(i)) * step);
+        cell.* = value.arithmetic(ctx.rules(), start + @as(f64, @floatFromInt(i)) * step);
     }
     return .{ .array = m };
 }
@@ -5941,7 +6126,7 @@ fn fnRandArray(ctx: CallCtx, args: []const Value) FnError!Value {
         for (m.cells, 0..) |*cell, i| {
             ctx.ev.opts.draws.key.element = @intCast(i);
             const u = try ctx.draw();
-            cell.* = value.ScalarValue.fromArithmetic(lo_arg + u * span);
+            cell.* = value.arithmetic(ctx.rules(), lo_arg + u * span);
         }
     }
     return .{ .array = m };
@@ -7600,6 +7785,7 @@ test "inventory: per-milestone counts reproduce the ladder" {
         .{ .milestone = "M9c1", .n = 7 },
         .{ .milestone = "M9c2", .n = 8 },
         .{ .milestone = "M9d", .n = 20 },
+        .{ .milestone = "M10", .n = 8 },
     };
 
     var total: usize = 0;
@@ -9129,7 +9315,7 @@ test "registry: lookup is case-insensitive and rejects unknown names" {
     // Its retirement is the closed-world assertion: every frozen name
     // resolves, which with `every implemented function is in the
     // frozen inventory` above makes registry and inventory the same
-    // 175 names in both directions.
+    // 183 names in both directions.
     var it = inventory();
     while (it.next()) |e| {
         if (lookup(e.name) == null) {

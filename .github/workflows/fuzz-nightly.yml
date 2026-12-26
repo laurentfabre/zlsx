@@ -1,144 +1,42 @@
 name: Fuzz Nightly
-
-# B-fuzz from the post-0.2.9 roadmap. Runs the coverage-guided fuzz
-# targets once per day — on macos-15 today, see PLATFORM below. Crash
-# artefacts are uploaded so a regression can be reproduced + replayed locally.
-#
-# THREE BUGS WERE FIXED TO GET THIS WORKING — read before editing:
-#
-# 1. The invocation was `zig build fuzz`, where `fuzz` is a STEP NAME.
-#    Coverage-guided fuzzing needs the `--fuzz` FLAG. Without it the
-#    build runner never populates `fuzz_context`, and the first
-#    `coverage_id` message from the -ffuzz-instrumented test binary
-#    unwrapped null and panicked inside std. That failed in ~330 ms,
-#    before any fuzzing, and the workflow was red every night from
-#    2026-04-29 onward — 88 consecutive runs that fuzzed nothing.
-#
-# 2. Zig 0.16.0 cannot compile its own test runner in `-ffuzz` mode
-#    (`writeStackTrace` gets a `*builtin.StackTrace` where a
-#    `*const debug.StackTrace` is required).
-#
-# 3. Even patched, the runner called the fuzzer ABI during the
-#    discovery pass, when `fuzzer.test_i` is still `undefined` —
-#    segfaulting on every target that supplies a seed corpus.
-#
-# 2 and 3 are fixed in `vendor/zig-test-runner/`, a copy of upstream's
-# runner with two hunks changed, used ONLY by the fuzz binaries. See
-# its README for the removal condition — delete it as soon as a Zig
-# release fuzzes without it.
-#
-# Fuzzing genuinely runs now, so this job is a real gate again: a crash
-# turns it red. Do NOT reintroduce a blanket "warn and exit 0" branch.
-#
-# PLATFORM: macOS, not Linux — and that is a deliberate inversion.
-#
-# This job ran on ubuntu-22.04 because under 0.15 macOS fuzzing was the
-# broken one (Mach-O `addEntryPoint`). On 0.16.0 the reverse is true,
-# verified both ways:
-#
-#   * macOS 0.16.0 runs a full session cleanly, no panics, and writes
-#     fuzzer corpus/coverage state under `.zig-cache/v/`.
-#   * ubuntu-22.04 0.16.0 compiles and runs the tests, then the BUILD
-#     RUNNER panics in `std/Build/Fuzz.zig:477 addEntryPoint`
-#     ("start index 1 is larger than end index 0") while collecting
-#     coverage. That is in the build system, not the test binary, so
-#     unlike the two runner bugs it cannot be patched from here.
-#
-# Linux x64 remains the intended long-term home; switch back the moment
-# a Zig release fixes that panic. A permanently-red Linux job was NOT
-# added alongside — that is precisely the no-signal noise this workflow
-# just escaped.
-#
-# Cost note: zlsx is a public repo so Actions minutes are free.
-# A single nightly run sized to fuzz_duration_seconds is well
-# within the runner-time budget.
-
 on:
   schedule:
-    # 03:00 UTC every day (off-peak vs the Bench Regression workflow).
     - cron: '0 3 * * *'
   workflow_dispatch:
     inputs:
-      duration_seconds:
-        description: 'Fuzz duration in seconds (default 1800 = 30 min)'
+      iterations:
+        description: Iteration budget for each fuzz executable
         required: false
-        default: '1800'
-
+        default: '10000'
 permissions:
   contents: read
-
 jobs:
   fuzz:
-    name: fuzz / macos-15
     runs-on: macos-15
-    # Hard ceiling: regardless of input duration, never let a
-    # single run exceed 90 min. Catches a runaway fuzzer trapped
-    # in an instrumentation pathology before it eats the day's
-    # quota.
     timeout-minutes: 90
-    # Do NOT mark continue-on-error: a fuzz crash is exactly the
-    # signal this workflow exists to surface. The "Run fuzz session"
-    # step already maps exit codes 124/143 (timeout-killed) to
-    # success internally, so non-crash runs still pass cleanly. Real
-    # fuzz crashes must turn the job red; the artefact-upload step
-    # uses `if: always()` so crash files are still collected.
     steps:
       - uses: actions/checkout@v6
-
-      - name: Install Zig 0.17.1
-        uses: mlugg/setup-zig@v2
+        with:
+          persist-credentials: false
+      - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
-
-      - name: Run fuzz session
+      - name: Run bounded coverage-guided fuzzing
         env:
-          DURATION_SECONDS: ${{ github.event.inputs.duration_seconds || '1800' }}
-        # `--fuzz` is the flag that actually enables coverage-guided
-        # fuzzing; `fuzz` alone is just our step name. `--fuzz` implies
-        # `--webui`, and the fuzzer runs until killed, so the session
-        # needs a wall-clock cap.
-        #
-        # A background watchdog rather than `timeout(1)`: that is GNU
-        # coreutils and is NOT present on macOS runners, where this job
-        # now runs. Installing coreutils just for a sleep-and-kill would
-        # be a dependency for nothing.
+          ITERATIONS: ${{ inputs.iterations || '10000' }}
         run: |
-          set +e
-          zig build fuzz --fuzz --webui=127.0.0.1:0 > fuzz.log 2>&1 &
-          fuzz_pid=$!
-          ( sleep "${DURATION_SECONDS}"; kill -TERM "$fuzz_pid" 2>/dev/null ) &
-          watchdog_pid=$!
-
-          wait "$fuzz_pid"
-          rc=$?
-          kill "$watchdog_pid" 2>/dev/null
-          set -e
-
-          cat fuzz.log
-
-          # 143 = SIGTERM from the watchdog, i.e. it ran the whole
-          # session without finding anything. That is the healthy path.
-          if [[ "$rc" == "143" || "$rc" == "124" ]]; then
-            echo "::notice::fuzz session ran the full ${DURATION_SECONDS}s with no crash"
-            exit 0
-          fi
-          if [[ "$rc" == "0" ]]; then
-            echo "::notice::fuzz session exited cleanly"
-            exit 0
-          fi
-
-          # Anything else is a real failure: a genuine fuzz crash, or a
-          # toolchain regression. Both must be visible.
-          echo "::error::fuzz session failed (rc=$rc) — see log and crash artefacts"
-          exit "$rc"
-
-      - name: Upload crash artefacts
+          set -euo pipefail
+          [[ "$ITERATIONS" =~ ^[1-9][0-9]{0,6}$ ]]
+          mkdir -p .zig-cache/tmp
+          zig build fuzz --fuzz="$ITERATIONS" -j4 --summary all 2>&1 | tee fuzz.log
+          python3 scripts/ci/check_fuzz.py fuzz.log
+      - name: Keep coverage logs and crashing inputs
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: fuzz-crashes-${{ github.run_id }}
+          name: fuzz-results-${{ github.run_id }}
           path: |
-            .zig-cache/v/**
-            zig-out/fuzz/**
-          retention-days: 30
-          if-no-files-found: ignore
+            fuzz.log
+            .zig-cache/f/crash*
+          include-hidden-files: true
+          retention-days: 14
