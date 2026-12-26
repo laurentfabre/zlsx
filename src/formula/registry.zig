@@ -2535,21 +2535,18 @@ fn fnTrunc(ctx: CallCtx, args: []const Value) FnError!Value {
 }
 
 fn fnMod(ctx: CallCtx, args: []const Value) FnError!Value {
-    _ = ctx;
     const n = numArg(args, 0);
     const d = numArg(args, 1);
     // Excel's answer for a zero divisor, and the reason this is not
     // `@mod`: that builtin has no defined result here.
     if (d == 0) return Value.err(.div0);
-    // §5.4's N4 names MOD's **sign** rule as a per-function quirk, and
-    // names only that: the result takes the DIVISOR's sign, so
-    // `MOD(-5,3)` is 1 and `MOD(5,-3)` is -1. That is floored modulus,
-    // written out rather than delegated so the overflow stays visible —
-    // an extreme ratio sends `d · floor(n/d)` to infinity, and N4a
-    // answers `#NUM!`. The quotient is deliberately NOT read through
-    // `decimalView`: N4 scopes MOD's quirk to the sign, and widening it
-    // here would be inventing an Excel behaviour no manifest recorded.
-    return arith(n - d * @floor(n / d));
+    // A rounded quotient can lose the entire remainder. Excel for Mac
+    // preserves it, even at 1e-160, but returns #NUM! for a nonzero
+    // subnormal result. Adjust a truncated remainder to the divisor sign.
+    const raw = @rem(n, d);
+    const rem = if (raw != 0 and (raw < 0) != (d < 0)) raw + d else raw;
+    if (!ctx.rules().preserve_subnormals and rem != 0 and @abs(rem) < std.math.floatMin(f64)) return Value.err(.num);
+    return arith(rem);
 }
 
 fn fnPower(ctx: CallCtx, args: []const Value) FnError!Value {
@@ -2558,7 +2555,10 @@ fn fnPower(ctx: CallCtx, args: []const Value) FnError!Value {
 }
 
 fn fnExp(ctx: CallCtx, args: []const Value) FnError!Value {
-    return .{ .scalar = value.arithmetic(ctx.rules(), @exp(numArg(args, 0))) };
+    _ = ctx;
+    // Unlike POWER, native Excel retains subnormal EXP results even
+    // across cell references. Normalize at the operation, not on output.
+    return arith(@exp(numArg(args, 0)));
 }
 
 fn fnLn(ctx: CallCtx, args: []const Value) FnError!Value {

@@ -306,7 +306,7 @@ pub const PublishedScalar = union(enum) {
 pub fn publish(v: ScalarValue, fidelity: Fidelity) PublishedScalar {
     return switch (v) {
         .blank => .{ .number = 0 },
-        .number => |n| .{ .number = normalizeResult(n, FpRules.of(fidelity)) },
+        .number => |n| .{ .number = if (n == 0 and fidelity == .excel) 0 else n },
         .text => |t| .{ .text = t },
         .boolean => |b| .{ .boolean = b },
         .err => |e| .{ .err = e },

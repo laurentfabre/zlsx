@@ -593,10 +593,6 @@ pub const Evaluator = struct {
             .postfix => |n| try self.postfix(n.op, n.child),
             .binary => |n| try self.binary(n.op, n.lhs, n.rhs),
         };
-        // Flush intermediate subnormals before a parent expression can
-        // amplify them. Keep references and borrowed matrices untouched.
-        if (result == .scalar and result.scalar == .number and @abs(result.scalar.number) < std.math.floatMin(f64))
-            return .{ .scalar = value.arithmetic(value.FpRules.of(self.opts.fidelity), result.scalar.number) };
         return result;
     }
 
@@ -612,7 +608,7 @@ pub const Evaluator = struct {
         };
         // `1E+999` parses to infinity, which N4a turns into `#NUM!`
         // rather than letting a non-finite number exist.
-        return value.ScalarValue.fromArithmetic(n);
+        return value.arithmetic(value.FpRules.of(self.opts.fidelity), n);
     }
 
     /// A string literal carries its delimiters and its `""` escapes.

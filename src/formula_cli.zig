@@ -2300,11 +2300,11 @@ test "eval Excel intermediate underflow and array functions" {
     const path = try writeTestFixture(a, env.io(), env.dir, "funcs.xlsx", t_sheet_values);
     defer a.free(path);
     const cases = [_]struct { []const u8, []const u8 }{
-        .{ "MOD(1.01E-307,1E-307)*1E307", "0" },
+        .{ "MOD(1.01E-307,1E-307)*1E307", "\"#NUM!\"" },
         .{ "INDEX(SEQUENCE(2,1,1E-307,-9.9E-308),2)*1E307", "0" },
         .{ "1E-308*1E307", "0" },
-        .{ "EXP(-740)*1E307", "0" },
-        .{ "EXP(-740)=0", "true" },
+        .{ "EXP(-740)*1E307>0", "true" },
+        .{ "EXP(-740)=0", "false" },
         .{ "SIN(0)", "0" },
         .{ "PRODUCT(2,3)", "6" },
         .{ "LET(x,2,LET(x,3,x)+x)", "5" },
@@ -2325,5 +2325,23 @@ test "eval Excel intermediate underflow and array functions" {
             std.debug.print("{s}: {s}\n", .{ case[0], r.out });
             return error.TestUnexpectedResult;
         }
+    }
+}
+
+test "native nonzero remainder, error and IEEE underflow controls" {
+    const a = testing.allocator;
+    var env = try TestEnv.init(a);
+    defer env.deinit(a);
+    const path = try writeTestFixture(a, env.io(), env.dir, "numeric.xlsx", t_sheet_values);
+    defer a.free(path);
+    for ([_][]const u8{ "MOD(1E-100,1E-101)>0", "MOD(1E-160,1E-161)>0", "EXP(-740)>0", "POWER(2,-1074)=0" }) |formula| {
+        var result = try drive(a, env.io(), &.{ "eval", path, "--sheet", "0", "--formula", formula }, .{});
+        defer result.deinit(a);
+        try testing.expect(std.mem.indexOf(u8, result.out, "\"value\":true,") != null);
+    }
+    for ([_][]const u8{ "MOD(1.01E-307,1E-307)>0", "POWER(2,-1074)>0", "EXP(-740)>0" }) |formula| {
+        var result = try drive(a, env.io(), &.{ "eval", path, "--sheet", "0", "--formula", formula, "--mode", "ieee" }, .{});
+        defer result.deinit(a);
+        try testing.expect(std.mem.indexOf(u8, result.out, "\"value\":true,") != null);
     }
 }
