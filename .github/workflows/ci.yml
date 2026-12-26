@@ -234,6 +234,9 @@ jobs:
           python -m pip install -e '.[test]'
           python -c "import zlsx; b = zlsx.open('../../tests/corpus/frictionless_2sheets.xlsx'); print('sheets:', b.sheets); b.close()"
 
+      - name: Gate portable binding tests
+        working-directory: bindings/python
+        run: python -m pytest tests/test_basic.py -q -k "version_string_matches_package or frictionless_two_sheets or sheet_selection_by_name or book_methods_after_close_raise or open_invalid_path_raises"
       - name: Pytest binding suite (best-effort)
         shell: bash
         working-directory: bindings/python

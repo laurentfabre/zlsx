@@ -2262,7 +2262,13 @@ fn runMain(init: std.process.Init) !u8 {
         .book => |b| b,
     };
     defer book.deinit();
-    return try runBookCommand(out, err, &book, args, alloc, proc_io);
+    return runBookCommand(out, err, &book, args, alloc, proc_io) catch |e| switch (e) {
+        error.WorksheetWindowLimit, error.ZipBombSuspected, error.MissingSheet, error.BadZip, error.UnsupportedCompression => {
+            try err.print("zlsx: cannot read '{s}': {s}\n", .{ args.file, @errorName(e) });
+            return if (e == error.WorksheetWindowLimit) 4 else openFailureExit(e);
+        },
+        else => return e,
+    };
 }
 
 /// The reader `Book` behind every read sub-command, or the exit code
@@ -2296,12 +2302,14 @@ fn openEager(alloc: std.mem.Allocator, io: std.Io, file: []const u8) !xlsx.Book 
 /// its trade-off (a tear there goes unreported). `parseArgs` refused
 /// `--lazy --sst-lazy` already.
 fn openReadBook(alloc: std.mem.Allocator, io: std.Io, args: Args, err: *std.Io.Writer) !OpenOutcome {
+    const sequential = args.subcommand == .rows and !args.sst_lazy and !args.lazy and
+        (args.take != null or (if (std.Io.Dir.cwd().statFile(io, args.file, .{})) |st| st.size > 4 * 1024 * 1024 else |_| false));
     var book = if (args.sst_lazy)
         xlsx.Book.openSstLazy(alloc, io, args.file) catch |e| {
             try err.print("zlsx: cannot open '{s}': {s}\n", .{ args.file, @errorName(e) });
             return .{ .exit = openFailureExit(e) };
         }
-    else if (args.lazy)
+    else if (sequential or args.lazy or args.list_sheets or args.subcommand == .list_sheets)
         xlsx.Book.openLazy(alloc, io, args.file) catch |e| {
             try err.print("zlsx: cannot open '{s}': {s}\n", .{ args.file, @errorName(e) });
             return .{ .exit = openFailureExit(e) };
@@ -2785,7 +2793,7 @@ fn runRowsOnSheetCore(
     // parseArgs enforces both; reassert for offensive-programming parity.
     std.debug.assert(!with_styles or (format == .jsonl and !header));
 
-    var rows = try book.rows(sheet, alloc);
+    var rows = try book.sequentialRows(sheet, alloc);
     defer rows.deinit();
 
     // iter59b-3: owned key strings derived from the header row.
@@ -2851,7 +2859,8 @@ fn runRowsOnSheetCore(
     var masked_formula_refs: std.ArrayListUnmanaged(?xlsx.CellRef) = .empty;
     defer masked_formula_refs.deinit(alloc);
 
-    while (try rows.next()) |cells| {
+    while (pg.take == null or pg.taken < pg.take.?) {
+        const cells = try rows.next() orelse break;
         // iter60a: outer-loop stop-poll — mid-record discard contract.
         // Once flagged, we bail before touching the row's cells.
         if (signals.shouldStop()) return;
@@ -12211,8 +12220,10 @@ fn s3e3Parity(io: std.Io, argv: []const []const u8, expect_loaded: usize, expect
     try std.testing.expectEqualStrings(eager.err.written(), lazy.err.written());
     try std.testing.expectEqual(expect_output, eager.out.written().len != 0);
     try std.testing.expect(eager.opened and lazy.opened);
-    try std.testing.expectEqual(eager.sheets, eager.loaded_before);
-    try std.testing.expect(!eager.archive_open);
+    const parsed = try parseArgs(argv);
+    const auto = parsed.list_sheets or parsed.subcommand == .list_sheets or (parsed.subcommand == .rows and parsed.take != null);
+    try std.testing.expectEqual(if (auto) @as(usize, 0) else eager.sheets, eager.loaded_before);
+    try std.testing.expectEqual(auto, eager.archive_open);
     try std.testing.expect(lazy.archive_open);
     try std.testing.expectEqual(expect_loaded, lazy.loaded_before);
     try std.testing.expectEqual(lazy.loaded_before, lazy.loaded_after);
@@ -12394,7 +12405,7 @@ test "S3e slice 3: on a workbook whose second sheet part is missing, --lazy read
     try std.testing.expectError(error.MissingSheet, xlsx.Book.open(alloc, io, torn));
 
     // The eager opener: exit 2 whatever the selection, nothing written.
-    for ([_][]const []const u8{ &.{ "rows", torn }, &.{ "list-sheets", torn }, &.{ "comments", torn, "--name", "Alpha" } }) |argv| {
+    for ([_][]const []const u8{ &.{ "rows", torn }, &.{ "comments", torn, "--name", "Alpha" } }) |argv| {
         var r = try s3e3Run(io, argv);
         defer r.deinit();
         try std.testing.expect(!r.opened);
@@ -12407,6 +12418,7 @@ test "S3e slice 3: on a workbook whose second sheet part is missing, --lazy read
     // bytes the eager opener writes for the intact file.
     const Served = struct { torn_argv: []const []const u8, intact_argv: []const []const u8 };
     for ([_]Served{
+        .{ .torn_argv = &.{ "list-sheets", torn }, .intact_argv = &.{ "list-sheets", intact } },
         .{ .torn_argv = &.{ "rows", torn, "--lazy" }, .intact_argv = &.{ "rows", intact } },
         .{ .torn_argv = &.{ "cells", torn, "--lazy", "--sheet", "2" }, .intact_argv = &.{ "cells", intact, "--sheet", "2" } },
         .{ .torn_argv = &.{ "comments", torn, "--lazy", "--name", "Alpha" }, .intact_argv = &.{ "comments", intact, "--name", "Alpha" } },

@@ -1,0 +1,22 @@
+name: Fuzz health
+on:
+  schedule:
+    - cron: "37 6 * * *"
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  freshness:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a recent successful scheduled fuzz session
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/fuzz-nightly.yml/runs?event=schedule&status=success&per_page=1" --jq '.workflow_runs[0].created_at // empty')
+          if [[ -z "$latest" ]] || (( $(date -u +%s) - $(date -ud "$latest" +%s) > 129600 )); then
+            echo "::error::No successful scheduled fuzz session in the last 36 hours"
+            exit 1
+          fi

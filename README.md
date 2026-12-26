@@ -66,6 +66,11 @@ and *edits* as well as reads, and ships as one small static binary or wheel.
 
 ## Highlights
 
+> **v0.10.0 compatibility** — Official Mac packages require macOS 15 or later.
+> The v0.9.0 Mac wheel filenames overstated support for earlier systems.
+> Read the [upgrade notes](docs/v010.md) before relying on cached results.
+> Report vulnerabilities [privately](SECURITY.md).
+
 - **Reader** — ahead of calamine-rust on every corpus fixture beyond the
   ~1.5 ms process-startup floor (up to **1.7×** on a 2.7 MB / 49k-row
   workbook, **38×** faster than openpyxl; tiny ≤30 KB files tie within

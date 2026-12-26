@@ -1086,6 +1086,7 @@ const Parser = struct {
     /// trailing trivia the next level speculatively skipped.
     last_end: usize = 0,
     depth: usize = 0,
+    let_depth: usize = 0,
     fn_depth: usize = 0,
     /// Inside a call's argument list, `,` ends the argument instead of
     /// forming a reference union. A parenthesised group resets it —
@@ -1639,13 +1640,13 @@ const Parser = struct {
 
     fn nameNode(self: *Parser, raw: []const u8, span: Span, use: NameUse) ParseError!Node {
         const split = splitPrefix(raw);
-        if (split.xlpm) {
+        if (split.xlpm and (self.let_depth == 0 or raw.len <= 6)) {
             return self.fail(.xlpm_parameter, span.start, raw.len);
         }
         return .{ .name = .{
             .span = span,
             .raw = raw,
-            .bare = split.bare,
+            .bare = if (split.xlpm) raw[6..] else split.bare,
             .prefix = split.prefix,
             .use = use,
             .builtin_xlnm = asciiStartsWithIgnoreCase(split.bare, "_xlnm."),
@@ -1665,7 +1666,10 @@ const Parser = struct {
         const callee_span = self.spanFrom(start);
         const split = splitPrefix(name_tok.text);
         if (split.xlpm) return self.fail(.xlpm_parameter, start, name_tok.text.len);
-        if (asciiEqlIgnoreCase(split.bare, "LAMBDA") or asciiEqlIgnoreCase(split.bare, "LET")) {
+        const outer_let = self.let_depth;
+        defer self.let_depth = outer_let;
+        if (asciiEqlIgnoreCase(split.bare, "LET")) self.let_depth += 1;
+        if (asciiEqlIgnoreCase(split.bare, "LAMBDA")) {
             return self.fail(.lambda_let_unsupported, start, name_tok.text.len);
         }
         const callee = try self.addNode(try self.nameNode(name_tok.text, callee_span, .call));
@@ -2966,13 +2970,12 @@ test "prefixes: `_xlfn.SINGLE` and `@` are one operator with two spellings" {
     try testing.expectEqual(BinaryOp.range, a.nodes[a.nodes[a.root].unary.child].binary.op);
 }
 
-test "prefixes: `_xlpm.`, LAMBDA, and LET refuse" {
+test "prefixes: `_xlpm.`, LAMBDA refuse outside lexical scope" {
     _ = try expectRefused("_xlpm.x", .xlpm_parameter);
     _ = try expectRefused("_xlpm.x+1", .xlpm_parameter);
     _ = try expectRefused("LAMBDA(x,x+1)", .lambda_let_unsupported);
     _ = try expectRefused("_xlfn.LAMBDA(x,x+1)", .lambda_let_unsupported);
-    _ = try expectRefused("LET(x,1,x)", .lambda_let_unsupported);
-    _ = try expectRefused("_xlfn.LET(x,1,x)", .lambda_let_unsupported);
+    _ = try expectRefused("LET(x,1,LAMBDA(y,y))", .lambda_let_unsupported);
 }
 
 test "names: `_xlnm.` builtins are flagged, ordinary names are not" {

@@ -71,7 +71,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - zig_target: aarch64-macos
+          - zig_target: aarch64-macos.15.0
             triple: aarch64-apple-darwin
             archive_format: tar.gz
             cli_name: zlsx
@@ -79,7 +79,7 @@ jobs:
             dylib_name: libzlsx.dylib
             dylib_dir: lib
             staticlib_name: libzlsx.a
-          - zig_target: x86_64-macos
+          - zig_target: x86_64-macos.15.0
             triple: x86_64-apple-darwin
             archive_format: tar.gz
             cli_name: zlsx
@@ -170,8 +170,43 @@ jobs:
           path: ${{ env.STAGE }}.${{ matrix.archive_format }}
           if-no-files-found: error
 
-  publish:
+  native:
     needs: [verify, build, wheels]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-15, wheel: macosx_15_0_arm64, archive: aarch64-apple-darwin}
+          - {runner: macos-15-intel, wheel: macosx_15_0_x86_64, archive: x86_64-apple-darwin}
+          - {runner: ubuntu-24.04, wheel: manylinux_2_28_x86_64, archive: x86_64-linux-musl}
+          - {runner: ubuntu-24.04-arm, wheel: manylinux_2_28_aarch64, archive: aarch64-linux-musl}
+          - {runner: windows-latest, wheel: win_amd64, archive: x86_64-windows-gnu}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.verify.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v8
+        with:
+          name: wheel-${{ matrix.wheel }}
+          path: candidate
+      - uses: actions/download-artifact@v8
+        with:
+          name: archive-${{ matrix.archive }}
+          path: candidate
+      - name: Install and exercise the release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --no-index candidate/*.whl
+          python -I scripts/ci/native_release.py candidate "${RELEASE_TAG#v}"
+
+  publish:
+    needs: [verify, build, wheels, native]
     runs-on: ubuntu-latest
     permissions:
       contents: write

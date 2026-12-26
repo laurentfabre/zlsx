@@ -424,8 +424,27 @@ pub const Options = struct {
 // ─── the evaluator ───────────────────────────────────────────────
 
 pub const Evaluator = struct {
+    const Local = struct { name: []const u8, v: Value, previous: ?*const Local };
+
+    fn formLet(self: *Evaluator, args: []const parser.Index) EvalError!Value {
+        if (args.len % 2 == 0 or args.len > 253) return Value.err(.value);
+        const saved = self.locals;
+        defer self.locals = saved;
+        const entries = try self.arena.alloc(Local, args.len / 2);
+        for (entries, 0..) |*entry, k| {
+            const n = self.ast.node(args[2 * k]);
+            if (n != .name) return Value.err(.value);
+            for (entries[0..k]) |old| if (std.ascii.eqlIgnoreCase(old.name, n.name.bare)) return Value.err(.value);
+            const v = try self.evalNode(args[2 * k + 1]);
+            entry.* = .{ .name = n.name.bare, .v = v, .previous = self.locals };
+            self.locals = entry;
+        }
+        return self.evalNode(args[args.len - 1]);
+    }
+
     /// Per-run arena (§5.3a). Every text and matrix a run produces
     /// belongs to it; nothing here frees individually.
+    locals: ?*const Local = null,
     arena: std.mem.Allocator,
     environment: env.EvalEnv,
     opts: Options,
@@ -542,7 +561,7 @@ pub const Evaluator = struct {
         self.depth += 1;
         defer self.depth -= 1;
 
-        return switch (self.ast.node(i)) {
+        const result: Value = switch (self.ast.node(i)) {
             .number => |n| .{ .scalar = try self.literalNumber(n.text) },
             .string => |n| .{ .scalar = .{ .text = try self.unquoteString(n.text) } },
             .boolean => |n| Value.boolean(n.value),
@@ -574,6 +593,11 @@ pub const Evaluator = struct {
             .postfix => |n| try self.postfix(n.op, n.child),
             .binary => |n| try self.binary(n.op, n.lhs, n.rhs),
         };
+        // Flush intermediate subnormals before a parent expression can
+        // amplify them. Keep references and borrowed matrices untouched.
+        if (result == .scalar and result.scalar == .number and @abs(result.scalar.number) < std.math.floatMin(f64))
+            return .{ .scalar = value.arithmetic(value.FpRules.of(self.opts.fidelity), result.scalar.number) };
+        return result;
     }
 
     // ─── literals ────────────────────────────────────────────────
@@ -647,7 +671,7 @@ pub const Evaluator = struct {
         return self.arena.alloc(u8, n);
     }
 
-    fn newMatrix(self: *Evaluator, rows: u32, cols: u32) EvalError!value.Matrix {
+    pub fn newMatrix(self: *Evaluator, rows: u32, cols: u32) EvalError!value.Matrix {
         if (self.opts.budget) |b| {
             // A cell count, not a byte count: §9 bounds `live matrix
             // cells` so the limit means the same thing whatever
@@ -772,6 +796,10 @@ pub const Evaluator = struct {
     /// answers. A body is expanded inline — the interim shape, guarded
     /// by depth, until M5a makes bodies graph nodes.
     fn namedValue(self: *Evaluator, spelling: []const u8, at: parser.Index) EvalError!Value {
+        var current = self.locals;
+        while (current) |entry| : (current = entry.previous) {
+            if (std.ascii.eqlIgnoreCase(entry.name, self.ast.node(at).name.bare)) return entry.v;
+        }
         const resolver = self.opts.names orelse return Value.err(.name);
         const binding = try resolver.resolveName(self.sheet, spelling);
         return switch (binding) {
@@ -803,6 +831,9 @@ pub const Evaluator = struct {
         self.opts.draws.key.path = draw_schedule.Key.descend(outer_path, at, 0);
         defer self.opts.draws.key.path = outer_path;
 
+        const saved_locals = self.locals;
+        self.locals = null;
+        defer self.locals = saved_locals;
         // Parsed into the run arena: a name body is a formula, and the
         // AST it produces lives exactly as long as the run does.
         const parsed = try parser.parse(self.arena, body, .{ .limits = self.opts.limits });
@@ -1361,6 +1392,7 @@ pub const Evaluator = struct {
 
         return switch (f.form) {
             .plain => self.callPlain(f, arg_nodes),
+            .let_form => self.formLet(arg_nodes),
             .if_form => self.formIf(arg_nodes),
             .choose_form => self.formChoose(arg_nodes),
             .iferror_form => self.formIfError(arg_nodes, .any_error),

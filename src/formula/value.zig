@@ -360,7 +360,7 @@ pub const Matrix = struct {
 
     pub fn init(allocator: std.mem.Allocator, rows: u32, cols: u32) MatrixError!Matrix {
         if (rows == 0 or cols == 0) return error.EmptyMatrix;
-        const n = @as(usize, rows) * @as(usize, cols);
+        const n = std.math.mul(usize, rows, cols) catch return error.TooManyCells;
         if (n > max_matrix_cells) return error.TooManyCells;
         const cells = try allocator.alloc(ScalarValue, n);
         @memset(cells, .blank);

@@ -17,12 +17,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - zig_target: aarch64-macos
-            wheel_tag: macosx_11_0_arm64
+          - zig_target: aarch64-macos.15.0
+            wheel_tag: macosx_15_0_arm64
             libfile: libzlsx.dylib
             lib_dir: lib
-          - zig_target: x86_64-macos
-            wheel_tag: macosx_10_12_x86_64
+          - zig_target: x86_64-macos.15.0
+            wheel_tag: macosx_15_0_x86_64
             libfile: libzlsx.dylib
             lib_dir: lib
           - zig_target: x86_64-linux-gnu.2.28

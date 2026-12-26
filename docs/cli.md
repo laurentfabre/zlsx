@@ -28,6 +28,8 @@ zlsx meta file.xlsx --output pretty-json
 
 ---
 
+See [v0.10.0 evaluation and streaming changes](v010.md) for the default reference policy, explicit `--cached` option and worksheet read limits.
+
 ## Sub-commands
 
 ### Read (NDJSON out)

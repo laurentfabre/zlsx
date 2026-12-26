@@ -203,6 +203,7 @@ fn takeValue(argv: []const []const u8, i: *usize, err_w: *std.Io.Writer, flag_na
 }
 
 const EvalArgs = struct {
+    cached: bool = false,
     file: []const u8 = "",
     formula: ?[]const u8 = null,
     sheet: ?u32 = null,
@@ -340,6 +341,8 @@ fn parseEvalArgs(argv: []const []const u8, err_w: *std.Io.Writer) UsageError!Eva
                 err_w.print("zlsx: --dialect expects da|legacy, got '{s}'\n", .{v}) catch {};
                 return error.Usage;
             }
+        } else if (std.mem.eql(u8, a, "--cached")) {
+            out.cached = true;
         } else if (try parseCommonValueFlag(a, argv, &i, err_w, &out.now_ms, &out.utc_offset_min, &out.seed, &out.fidelity, &out.deadline_s)) {
             // handled
         } else if (a.len >= 1 and a[0] == '-') {
@@ -420,11 +423,13 @@ fn writeEvalHelp(w: *std.Io.Writer) !void {
         \\usage: zlsx eval <file.xlsx> --formula "<text>" (--sheet N | --name NAME)
         \\                 [--anchor A1] [--dialect da|legacy] [--now ISO8601]
         \\                 [--utc-offset MIN] [--seed N] [--mode excel|ieee]
-        \\                 [--profile windows_1252] [--deadline SECONDS]
+        \\                 [--profile windows_1252] [--deadline SECONDS] [--cached]
         \\
         \\Evaluate one formula against a workbook and stream the result as
         \\versioned NDJSON (every record carries "kind" and "v":1).
         \\
+        \\  --cached          Read stored formula caches, which can be stale.
+        \\                    Default evaluation recalculates dependencies in memory.
         \\  --formula TEXT    the formula (a leading '=' is accepted and ignored);
         \\                    the next token is taken verbatim, so flag-shaped
         \\                    text like "-A1" needs no escaping
@@ -767,6 +772,7 @@ fn publishedTypeName(p: engine.value.PublishedScalar) []const u8 {
 }
 
 const ResolvedEcho = struct {
+    cached: bool = false,
     r: Resolved,
     /// `eval` only; recalc derives dialect per stored cell (§5.3b).
     dialect: ?engine.value.Dialect = null,
@@ -785,6 +791,7 @@ fn writeResolvedEcho(w: *std.Io.Writer, echo: ResolvedEcho) !void {
         @tagName(echo.r.fidelity),
     });
     if (echo.dialect) |d| {
+        try w.print(",\"references\":\"{s}\"", .{if (echo.cached) "cached" else "recalculated"});
         try w.print(",\"dialect\":\"{s}\"", .{switch (d) {
             .dynamic_array => "da",
             .legacy => "legacy",
@@ -866,7 +873,12 @@ fn runEval(
     // strips exactly one (`leading_eq: .optional`) and refuses `==` as
     // `double_equals`. A CLI-side strip on top would swallow that
     // refusal — `==1` would silently evaluate as `1`.
-    var result = wb.evaluate(gpa, sheet_index, args.formula.?, .{
+    if (args.cached) err_w.writeAll("zlsx: using potentially stale formula caches (Explicit --cached)\n") catch {};
+    var rng: engine.rng.Rng = .init(resolved.seed);
+    var draws = rng.drawSource();
+    const evaluate = if (args.cached) &zlsx_pkg.Workbook.evaluate else &zlsx_pkg.Workbook.evaluateClosure;
+    var result = evaluate(&wb, gpa, sheet_index, args.formula.?, .{
+        .draws = &draws,
         .collation = zlsx_pkg.recalc_run.collation_v1,
         .fidelity = resolved.fidelity,
         .dialect = args.dialect,
@@ -888,6 +900,7 @@ fn runEval(
         .r = resolved,
         .dialect = args.dialect,
         .anchor_text = args.anchor_text,
+        .cached = args.cached,
     };
 
     switch (result) {
@@ -2259,4 +2272,58 @@ test "==1 refuses (the CLI must not stack a second leading-= strip)" {
     try testing.expectEqual(exit_refusal, r.code);
     try expectKinds(a, r.out, &.{"refusal"});
     try testing.expect(std.mem.indexOf(u8, r.out, "\"error\":\"FormulaMalformedInput\"") != null);
+}
+
+test "eval recalculates dependencies, including dynamic targets, unless cached" {
+    const a = testing.allocator;
+    var env = try TestEnv.init(a);
+    defer env.deinit(a);
+    const path = try writeTestFixture(a, env.io(), env.dir, "stale.xlsx", t_sheet_stale);
+    defer a.free(path);
+    for ([_][]const u8{ "SUM(IF(TRUE,A1,C1):C1)-1", "LET(x,A1,SUM(x:C1))-1", "B1", "INDIRECT(\"B1\")", "OFFSET(A1,0,1)" }) |f| {
+        var result = try drive(a, env.io(), &.{ "eval", path, "--sheet", "0", "--formula", f }, .{});
+        defer result.deinit(a);
+        try testing.expectEqual(exit_ok, result.code);
+        try testing.expect(std.mem.indexOf(u8, result.out, "\"value\":2,") != null);
+        try testing.expect(std.mem.indexOf(u8, result.out, "\"references\":\"recalculated\"") != null);
+    }
+    var old = try drive(a, env.io(), &.{ "eval", path, "--sheet", "0", "--formula", "B1", "--cached" }, .{});
+    defer old.deinit(a);
+    try testing.expect(std.mem.indexOf(u8, old.out, "\"value\":999,") != null);
+    try testing.expect(std.mem.indexOf(u8, old.out, "\"references\":\"cached\"") != null);
+}
+
+test "eval Excel intermediate underflow and array functions" {
+    const a = testing.allocator;
+    var env = try TestEnv.init(a);
+    defer env.deinit(a);
+    const path = try writeTestFixture(a, env.io(), env.dir, "funcs.xlsx", t_sheet_values);
+    defer a.free(path);
+    const cases = [_]struct { []const u8, []const u8 }{
+        .{ "MOD(1.01E-307,1E-307)*1E307", "0" },
+        .{ "INDEX(SEQUENCE(2,1,1E-307,-9.9E-308),2)*1E307", "0" },
+        .{ "1E-308*1E307", "0" },
+        .{ "EXP(-740)*1E307", "0" },
+        .{ "EXP(-740)=0", "true" },
+        .{ "SIN(0)", "0" },
+        .{ "PRODUCT(2,3)", "6" },
+        .{ "LET(x,2,LET(x,3,x)+x)", "5" },
+        .{ "_xlfn.LET(_xlpm.x,2,_xlpm.x+1)", "3" },
+        .{ "SUM(TAKE({1,2;3,4},,-1))", "6" },
+        .{ "SUM(DROP({1,2;3,4},-1))", "3" },
+        .{ "SUM(CHOOSECOLS({1,2;3,4},-1,1,1))", "14" },
+        .{ "SUM(VSTACK(1,2))", "3" },
+        .{ "SUM(HSTACK(1,2))", "3" },
+        .{ "TAKE({1,2},0)", "\"#CALC!\"" },
+    };
+    for (cases) |case| {
+        var r = try drive(a, env.io(), &.{ "eval", path, "--sheet", "0", "--formula", case[0] }, .{});
+        defer r.deinit(a);
+        const expected = try std.fmt.allocPrint(a, "\"value\":{s},", .{case[1]});
+        defer a.free(expected);
+        if (std.mem.indexOf(u8, r.out, expected) == null) {
+            std.debug.print("{s}: {s}\n", .{ case[0], r.out });
+            return error.TestUnexpectedResult;
+        }
+    }
 }
