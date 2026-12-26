@@ -47,7 +47,9 @@ jobs:
         run: zig build -Doptimize=ReleaseFast
 
       - name: Test release validation
-        run: python3 scripts/ci/test_release_assets.py
+        run: |
+          python3 scripts/ci/test_release_assets.py
+          python3 scripts/ci/test_fuzz.py
 
       - name: Verify the CLI version and output errors
         run: sh scripts/check_cli_version.sh

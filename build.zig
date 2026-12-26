@@ -288,20 +288,14 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run zlsx unit + fuzz-smoke tests");
     test_step.dependOn(&b.addRunArtifact(unit_tests).step);
 
-    // B-fuzz: coverage-guided fuzz step. Runs the same test binary
-    // as `zig build test` but with -ffuzz instrumentation, so any
-    // test that calls `std.testing.fuzz(...)` becomes a
-    // coverage-guided target. Linux x64 is the production platform
-    // per the roadmap; macOS/Windows are gated on Zig upstream
-    // fixes. Use `zig build fuzz` to launch.
+    // Zig instruments the second build after discovering fuzz cases.
+    // Forcing instrumentation during discovery crashes the stock runner.
+    // Each binary owns only its root tests: transitive imports otherwise
+    // start multiple fuzzers writing to the same corpus.
     const unit_fuzz_mod = b.createModule(.{
         .root_source_file = b.path("src/xlsx.zig"),
         .target = target,
         .optimize = optimize,
-        // The `fuzz: ?bool` flag on Module flips the compile to
-        // emit -ffuzz instrumentation. `addTest` doesn't expose
-        // this directly in Zig 0.15.2 — set it on the module.
-        .fuzz = true,
     });
     unit_fuzz_mod.addImport("zlsx_control", control_mod);
     unit_fuzz_mod.addImport("zlsx_sst_plan", sst_plan_mod);
@@ -316,25 +310,12 @@ pub fn build(b: *std.Build) void {
     unit_fuzz_mod.addImport("zlsx_casing", casing_mod);
     unit_fuzz_mod.addImport("zlsx_refs", refs_mod);
     unit_fuzz_mod.addImport("zlsx_xid", xid_mod);
-    // Zig 0.16.0 cannot compile its own test runner in `-ffuzz` mode
-    // (`writeStackTrace` receives a `*builtin.StackTrace` where a
-    // `*const debug.StackTrace` is required), which blocked coverage-
-    // guided fuzzing entirely. `vendor/zig-test-runner/` is upstream's
-    // runner with that one hunk fixed; see its README for the removal
-    // condition once a Zig release carries the fix.
-    //
-    // Scoped to the two fuzz binaries only — every other test target
-    // below uses the stock runner from the toolchain.
-    const fuzz_test_runner: std.Build.Step.Compile.TestRunner = .{
-        .path = b.path("vendor/zig-test-runner/test_runner.zig"),
-        .mode = .server,
-    };
-
+    // Coverage-guided runs use the matching Zig 0.17.1 server protocol.
     const unit_fuzz_tests = b.addTest(.{
+        .filters = &.{"xlsx.test."},
         .root_module = unit_fuzz_mod,
-        .test_runner = fuzz_test_runner,
     });
-    const fuzz_step = b.step("fuzz", "Run coverage-guided fuzz targets (Linux x64; macOS/Windows broken upstream)");
+    const fuzz_step = b.step("fuzz", "Run coverage-guided fuzz targets with --fuzz=iterations");
     fuzz_step.dependOn(&b.addRunArtifact(unit_fuzz_tests).step);
 
     // Package-layer fuzz module is wired further down, after
@@ -625,20 +606,19 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(formula_tokenizer_tests).step);
 
     // M1a: coverage-guided tokenizer fuzz target (round-trip identity,
-    // no-panic, refusal/kind consistency). Same `.fuzz = true` +
-    // vendored test-runner pattern as `unit_fuzz_mod`.
+    // no-panic, refusal/kind consistency). Same
+    // stock test runner as `unit_fuzz_mod`.
     const formula_tokenizer_fuzz_mod = b.createModule(.{
         .root_source_file = b.path("src/formula/tokenizer.zig"),
         .target = target,
         .optimize = optimize,
-        .fuzz = true,
     });
     formula_tokenizer_fuzz_mod.addImport("zlsx_control", control_mod);
     formula_tokenizer_fuzz_mod.addImport("zlsx_refs", refs_mod);
     formula_tokenizer_fuzz_mod.addImport("zlsx_xid", xid_mod);
     const formula_tokenizer_fuzz_tests = b.addTest(.{
+        .filters = &.{"tokenizer.test."},
         .root_module = formula_tokenizer_fuzz_mod,
-        .test_runner = fuzz_test_runner,
     });
     fuzz_step.dependOn(&b.addRunArtifact(formula_tokenizer_fuzz_tests).step);
 
@@ -648,7 +628,6 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/formula/numfmt.zig"),
         .target = target,
         .optimize = optimize,
-        .fuzz = true,
     });
     formula_numfmt_fuzz_mod.addImport("zlsx_control", control_mod);
     formula_numfmt_fuzz_mod.addImport("zlsx_refs", refs_mod);
@@ -657,8 +636,8 @@ pub fn build(b: *std.Build) void {
     formula_numfmt_fuzz_mod.addImport("zlsx_casing", casing_mod);
     addOracleFixtures(b, formula_numfmt_fuzz_mod);
     const formula_numfmt_fuzz_tests = b.addTest(.{
+        .filters = &.{"numfmt.test."},
         .root_module = formula_numfmt_fuzz_mod,
-        .test_runner = fuzz_test_runner,
     });
     fuzz_step.dependOn(&b.addRunArtifact(formula_numfmt_fuzz_tests).step);
 
@@ -692,13 +671,12 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(formula_parser_tests).step);
 
     // M2: coverage-guided parser fuzz target (no panic, no lost bytes,
-    // print/re-parse structural equality). Same `.fuzz = true` +
-    // vendored test-runner pattern as the tokenizer's.
+    // print/re-parse structural equality). Same
+    // stock test runner as the tokenizer's.
     const formula_parser_fuzz_mod = b.createModule(.{
         .root_source_file = b.path("src/formula/parser.zig"),
         .target = target,
         .optimize = optimize,
-        .fuzz = true,
     });
     formula_parser_fuzz_mod.addImport("zlsx_control", control_mod);
     formula_parser_fuzz_mod.addImport("zlsx_refs", refs_mod);
@@ -713,8 +691,8 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("tests/oracle/fixtures/libreoffice_oracle_suite.json"),
     });
     const formula_parser_fuzz_tests = b.addTest(.{
+        .filters = &.{"parser.test."},
         .root_module = formula_parser_fuzz_mod,
-        .test_runner = fuzz_test_runner,
     });
     fuzz_step.dependOn(&b.addRunArtifact(formula_parser_fuzz_tests).step);
 
@@ -761,7 +739,6 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/formula/value.zig"),
         .target = target,
         .optimize = optimize,
-        .fuzz = true,
     });
     formula_value_fuzz_mod.addImport("zlsx_control", control_mod);
     formula_value_fuzz_mod.addImport("zlsx_casefold", unicode_mod);
@@ -776,8 +753,8 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("tests/oracle/fixtures/libreoffice_oracle_suite.json"),
     });
     const formula_value_fuzz_tests = b.addTest(.{
+        .filters = &.{"value.test."},
         .root_module = formula_value_fuzz_mod,
-        .test_runner = fuzz_test_runner,
     });
     fuzz_step.dependOn(&b.addRunArtifact(formula_value_fuzz_tests).step);
 
@@ -965,7 +942,6 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/formula/spill.zig"),
         .target = target,
         .optimize = optimize,
-        .fuzz = true,
     });
     formula_spill_fuzz_mod.addImport("zlsx_control", control_mod);
     formula_spill_fuzz_mod.addImport("zlsx_refs", refs_mod);
@@ -973,8 +949,8 @@ pub fn build(b: *std.Build) void {
     formula_spill_fuzz_mod.addImport("zlsx_casing", casing_mod);
     addOracleFixtures(b, formula_spill_fuzz_mod);
     const formula_spill_fuzz_tests = b.addTest(.{
+        .filters = &.{"spill.test."},
         .root_module = formula_spill_fuzz_mod,
-        .test_runner = fuzz_test_runner,
     });
     fuzz_step.dependOn(&b.addRunArtifact(formula_spill_fuzz_tests).step);
 
@@ -1022,7 +998,6 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/formula/resolved.zig"),
         .target = target,
         .optimize = optimize,
-        .fuzz = true,
     });
     formula_resolved_fuzz_mod.addImport("zlsx_control", control_mod);
     formula_resolved_fuzz_mod.addImport("zlsx_refs", refs_mod);
@@ -1031,8 +1006,8 @@ pub fn build(b: *std.Build) void {
     formula_resolved_fuzz_mod.addImport("zlsx_casing", casing_mod);
     addOracleFixtures(b, formula_resolved_fuzz_mod);
     const formula_resolved_fuzz_tests = b.addTest(.{
+        .filters = &.{"resolved.test."},
         .root_module = formula_resolved_fuzz_mod,
-        .test_runner = fuzz_test_runner,
     });
     fuzz_step.dependOn(&b.addRunArtifact(formula_resolved_fuzz_tests).step);
 
@@ -1060,7 +1035,6 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/formula/criteria.zig"),
         .target = target,
         .optimize = optimize,
-        .fuzz = true,
     });
     formula_criteria_fuzz_mod.addImport("zlsx_control", control_mod);
     formula_criteria_fuzz_mod.addImport("zlsx_refs", refs_mod);
@@ -1068,8 +1042,8 @@ pub fn build(b: *std.Build) void {
     formula_criteria_fuzz_mod.addImport("zlsx_casing", casing_mod);
     addOracleFixtures(b, formula_criteria_fuzz_mod);
     const formula_criteria_fuzz_tests = b.addTest(.{
+        .filters = &.{"criteria.test."},
         .root_module = formula_criteria_fuzz_mod,
-        .test_runner = fuzz_test_runner,
     });
     fuzz_step.dependOn(&b.addRunArtifact(formula_criteria_fuzz_tests).step);
 
@@ -1116,7 +1090,6 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/formula/metadata.zig"),
         .target = target,
         .optimize = optimize,
-        .fuzz = true,
     });
     formula_metadata_fuzz_mod.addImport("zlsx_control", control_mod);
     formula_metadata_fuzz_mod.addImport("zlsx_refs", refs_mod);
@@ -1125,8 +1098,8 @@ pub fn build(b: *std.Build) void {
     formula_metadata_fuzz_mod.addImport("zlsx_casing", casing_mod);
     addOracleFixtures(b, formula_metadata_fuzz_mod);
     const formula_metadata_fuzz_tests = b.addTest(.{
+        .filters = &.{"metadata.test."},
         .root_module = formula_metadata_fuzz_mod,
-        .test_runner = fuzz_test_runner,
     });
     fuzz_step.dependOn(&b.addRunArtifact(formula_metadata_fuzz_tests).step);
 
@@ -1179,7 +1152,6 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/formula/calc.zig"),
         .target = target,
         .optimize = optimize,
-        .fuzz = true,
     });
     formula_calc_fuzz_mod.addImport("zlsx_control", control_mod);
     formula_calc_fuzz_mod.addImport("zlsx_refs", refs_mod);
@@ -1188,8 +1160,8 @@ pub fn build(b: *std.Build) void {
     formula_calc_fuzz_mod.addImport("zlsx_casing", casing_mod);
     addOracleFixtures(b, formula_calc_fuzz_mod);
     const formula_calc_fuzz_tests = b.addTest(.{
+        .filters = &.{"calc.test."},
         .root_module = formula_calc_fuzz_mod,
-        .test_runner = fuzz_test_runner,
     });
     fuzz_step.dependOn(&b.addRunArtifact(formula_calc_fuzz_tests).step);
 
@@ -1218,7 +1190,6 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/formula/names.zig"),
         .target = target,
         .optimize = optimize,
-        .fuzz = true,
     });
     formula_names_fuzz_mod.addImport("zlsx_control", control_mod);
     formula_names_fuzz_mod.addImport("zlsx_refs", refs_mod);
@@ -1227,8 +1198,8 @@ pub fn build(b: *std.Build) void {
     formula_names_fuzz_mod.addImport("zlsx_casing", casing_mod);
     addOracleFixtures(b, formula_names_fuzz_mod);
     const formula_names_fuzz_tests = b.addTest(.{
+        .filters = &.{"names.test."},
         .root_module = formula_names_fuzz_mod,
-        .test_runner = fuzz_test_runner,
     });
     fuzz_step.dependOn(&b.addRunArtifact(formula_names_fuzz_tests).step);
 
@@ -1238,7 +1209,6 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/formula/decode.zig"),
         .target = target,
         .optimize = optimize,
-        .fuzz = true,
     });
     formula_decode_fuzz_mod.addImport("zlsx_control", control_mod);
     formula_decode_fuzz_mod.addImport("zlsx_refs", refs_mod);
@@ -1247,8 +1217,8 @@ pub fn build(b: *std.Build) void {
     formula_decode_fuzz_mod.addImport("zlsx_casing", casing_mod);
     addOracleFixtures(b, formula_decode_fuzz_mod);
     const formula_decode_fuzz_tests = b.addTest(.{
+        .filters = &.{"decode.test."},
         .root_module = formula_decode_fuzz_mod,
-        .test_runner = fuzz_test_runner,
     });
     fuzz_step.dependOn(&b.addRunArtifact(formula_decode_fuzz_tests).step);
 
@@ -1308,7 +1278,6 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/formula/eval.zig"),
         .target = target,
         .optimize = optimize,
-        .fuzz = true,
     });
     formula_eval_fuzz_mod.addImport("zlsx_control", control_mod);
     formula_eval_fuzz_mod.addImport("zlsx_refs", refs_mod);
@@ -1317,8 +1286,8 @@ pub fn build(b: *std.Build) void {
     formula_eval_fuzz_mod.addImport("zlsx_casing", casing_mod);
     addOracleFixtures(b, formula_eval_fuzz_mod);
     const formula_eval_fuzz_tests = b.addTest(.{
+        .filters = &.{"eval.test."},
         .root_module = formula_eval_fuzz_mod,
-        .test_runner = fuzz_test_runner,
     });
     fuzz_step.dependOn(&b.addRunArtifact(formula_eval_fuzz_tests).step);
 
@@ -1847,13 +1816,12 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("pkg/store.zig"),
         .target = target,
         .optimize = optimize,
-        .fuzz = true,
     });
     package_fuzz_mod.addImport("zlsx_control", control_mod);
     package_fuzz_mod.addImport("zlsx", zlsx_mod);
     const package_fuzz_tests = b.addTest(.{
+        .filters = &.{"store.test."},
         .root_module = package_fuzz_mod,
-        .test_runner = fuzz_test_runner,
     });
     fuzz_step.dependOn(&b.addRunArtifact(package_fuzz_tests).step);
 
@@ -1870,20 +1838,19 @@ pub fn build(b: *std.Build) void {
     // scripts/bench_ci.sh fell into.
     //
     // Each is std-only or std+zlsx, so the modules stay cheap.
-    const walker_fuzz = [_]struct { name: []const u8, path: []const u8, needs_zlsx: bool }{
-        .{ .name = "sheet_edit", .path = "pkg/sheet_edit.zig", .needs_zlsx = true },
-        .{ .name = "table_edit", .path = "pkg/table_edit.zig", .needs_zlsx = true },
-        .{ .name = "drawing_edit", .path = "pkg/drawing_edit.zig", .needs_zlsx = false },
-        .{ .name = "vml_edit", .path = "pkg/vml_edit.zig", .needs_zlsx = false },
+    const walker_fuzz = [_]struct { name: []const u8, path: []const u8 }{
+        .{ .name = "sheet_edit", .path = "pkg/sheet_edit.zig" },
+        .{ .name = "table_edit", .path = "pkg/table_edit.zig" },
+        .{ .name = "drawing_edit", .path = "pkg/drawing_edit.zig" },
+        .{ .name = "vml_edit", .path = "pkg/vml_edit.zig" },
     };
     for (walker_fuzz) |w| {
         const mod = b.createModule(.{
             .root_source_file = b.path(w.path),
             .target = target,
             .optimize = optimize,
-            .fuzz = true,
         });
-        if (w.needs_zlsx) mod.addImport("zlsx", zlsx_mod);
+        mod.addImport("zlsx", zlsx_mod);
         // The full package_mod mirror: table_edit's closure has grown
         // to reach the engine and the store since the S7c
         // column-schema work, and the fuzz step stopped COMPILING —
@@ -1899,7 +1866,7 @@ pub fn build(b: *std.Build) void {
         mod.addImport("zlsx_nfc", nfc_mod);
         mod.addImport("zlsx_refs", refs_mod);
         mod.addImport("zlsx_formula", formula_pkg_mod);
-        const t = b.addTest(.{ .root_module = mod, .test_runner = fuzz_test_runner });
+        const t = b.addTest(.{ .root_module = mod, .filters = &.{b.fmt("{s}.test.", .{w.name})} });
         fuzz_step.dependOn(&b.addRunArtifact(t).step);
     }
 
@@ -1914,7 +1881,6 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("pkg/conditional_format_ndjson.zig"),
         .target = target,
         .optimize = optimize,
-        .fuzz = true,
     });
     cf_fuzz_mod.addImport("zlsx_control", control_mod);
     cf_fuzz_mod.addImport("zlsx", zlsx_mod);
@@ -1928,8 +1894,8 @@ pub fn build(b: *std.Build) void {
     cf_fuzz_mod.addImport("zlsx_refs", refs_mod);
     cf_fuzz_mod.addImport("zlsx_formula", formula_pkg_mod);
     const cf_fuzz_tests = b.addTest(.{
+        .filters = &.{"conditional_format_ndjson.test."},
         .root_module = cf_fuzz_mod,
-        .test_runner = fuzz_test_runner,
     });
     fuzz_step.dependOn(&b.addRunArtifact(cf_fuzz_tests).step);
 
@@ -1941,7 +1907,6 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("pkg/sheet_props_ndjson.zig"),
         .target = target,
         .optimize = optimize,
-        .fuzz = true,
     });
     sheet_props_fuzz_mod.addImport("zlsx_control", control_mod);
     sheet_props_fuzz_mod.addImport("zlsx", zlsx_mod);
@@ -1955,8 +1920,8 @@ pub fn build(b: *std.Build) void {
     sheet_props_fuzz_mod.addImport("zlsx_refs", refs_mod);
     sheet_props_fuzz_mod.addImport("zlsx_formula", formula_pkg_mod);
     const sheet_props_fuzz_tests = b.addTest(.{
+        .filters = &.{"sheet_props_ndjson.test."},
         .root_module = sheet_props_fuzz_mod,
-        .test_runner = fuzz_test_runner,
     });
     fuzz_step.dependOn(&b.addRunArtifact(sheet_props_fuzz_tests).step);
 
@@ -2010,6 +1975,8 @@ pub fn build(b: *std.Build) void {
     const c_abi_mod = b.createModule(.{
         .root_source_file = b.path("src/c_abi.zig"),
         .target = target,
+        // Linux consumers link the static archive into PIE executables.
+        .pic = if (target.result.os.tag == .linux) true else null,
         .optimize = optimize,
         // R9-12 (M9a1): never single-threaded, regardless of the option.
         // Under -fsingle-threaded Zig lowers atomics to plain ops, which

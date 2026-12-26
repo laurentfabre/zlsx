@@ -110,7 +110,7 @@ and *edits* as well as reads, and ships as one small static binary or wheel.
   over the reader, the package layer, the byte-splicing edit path and the
   formula engine (the exact target list is in
   [`docs/plans/surface-matrix.md`](docs/plans/surface-matrix.md) §6), plus a
-  nightly coverage-guided run (`zig build fuzz --fuzz`); no crashes / panics /
+  nightly coverage-guided run (`zig build fuzz --fuzz=10000`); no crashes / panics /
   OOM tolerated.
 
 ---
@@ -552,7 +552,7 @@ Every PR and push to `main` is gated in CI on the full suite:
   [`docs/plans/surface-matrix.md`](docs/plans/surface-matrix.md) §6 (the
   drawing-anchor and typed-part parsers have no fuzz target; they get ordinary
   `Workbook` and corpus test coverage) — plus a nightly coverage-guided run
-  (`--fuzz`, on macOS under Zig 0.16.0); deep manual
+  (`--fuzz=10000`, on macOS under Zig 0.17.1); deep manual
   runs crank iterations via `XLSX_FUZZ_ITERS`. Standing constraint: no
   crashes, no panics, no OOM.
 - **Corpus integration** — [real public workbooks](docs/xlsx_test_corpus.md)
