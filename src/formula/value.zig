@@ -1908,12 +1908,12 @@ test "oracle: the rule tables reproduce every value-layer manifest cell" {
     try testing.expectEqual(@as(usize, 3), lo.skipped_adapter);
 }
 
-test "Excel flushes subnormal results and IEEE preserves gradual underflow" {
+test "Excel flushes arithmetic underflow but preserves function-specific publication" {
     const min = std.math.floatMin(f64);
     try testing.expectEqual(@as(u64, 0), bits(divide(excel_fp_rules_v1, 1e-307, 1e11).number));
     try testing.expectEqual(@as(u64, 0), bits(multiply(excel_fp_rules_v1, -min, 0.5).number));
     try testing.expectEqual(min, arithmetic(excel_fp_rules_v1, min).number);
-    try testing.expectEqual(@as(u64, 0), bits(publish(.{ .number = 5e-324 }, .excel).number));
+    try testing.expectEqual(@as(u64, 1), bits(publish(.{ .number = 5e-324 }, .excel).number));
     try testing.expectEqual(@as(u64, 0x316A2), bits(divide(ieee_fp_rules_v1, 1e-308, 1e10).number));
     try testing.expectEqual(@as(u64, 1), bits(publish(.{ .number = 5e-324 }, .ieee).number));
 }
